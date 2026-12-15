@@ -1,0 +1,52 @@
+# ===== Large data & model files (downloaded at runtime; NEVER commit) =====
+models/
+data/
+runs/
+_backup/
+*.rar
+*.7z
+*.tar
+*.gz
+*.zip
+
+# ===== Build artifacts & outputs =====
+dist/
+build/
+installer_test/
+*.egg-info/
+
+# ===== Binaries, installers, model weights =====
+*.exe
+*.dll
+*.so
+*.dylib
+*.bin
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.ckpt
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# ===== Logs & temporary/test files =====
+*.log
+_test*.py
+_Test*
+nohup.out
+*.tmp
+
+# ===== IDE / OS =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

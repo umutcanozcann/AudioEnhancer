@@ -1,0 +1,210 @@
+"""Lightweight i18n for AudioEnhancer — English + Turkish, no external deps.
+
+Usage:
+    from .i18n import t, set_lang, get_lang
+    set_lang("en")          # or "tr"
+    t("btn.start")          # -> "Start" / "Başlat"
+    t("status.failed", err=e)   # format placeholders
+
+All user-facing strings live in _S as {key: {"tr": ..., "en": ...}}.
+"""
+from __future__ import annotations
+
+_LANG = "tr"
+_AVAILABLE = ("tr", "en")
+
+_S = {
+    # ---- window / header ----
+    "win.title":        {"tr": "AudioEnhancer - Gerçek Zamanlı Onarım",
+                         "en": "AudioEnhancer - Real-time Restore"},
+    "app.subtitle":     {"tr": "Gerçek zamanlı restorasyon · 24-bit / 96 kHz WASAPI exclusive",
+                         "en": "Real-time restoration · 24-bit / 96 kHz WASAPI exclusive"},
+    "run.stopped":      {"tr": "●  DURDU", "en": "●  STOPPED"},
+    "run.running":      {"tr": "●  ÇALIŞIYOR", "en": "●  RUNNING"},
+    "run.bypass":       {"tr": "●  BYPASS", "en": "●  BYPASS"},
+    "lang.label":       {"tr": "Dil", "en": "Language"},
+
+    # ---- buttons ----
+    "btn.start":        {"tr": "▶  Başlat", "en": "▶  Start"},
+    "btn.stop":         {"tr": "■  Durdur", "en": "■  Stop"},
+    "btn.refresh":      {"tr": "⟳  Yenile", "en": "⟳  Refresh"},
+    "btn.bypass.off":   {"tr": "BYPASS — orijinali dinle  (B)",
+                         "en": "BYPASS — hear the original  (B)"},
+    "btn.bypass.on":    {"tr": "BYPASS AÇIK — orijinal  (B)",
+                         "en": "BYPASS ON — original  (B)"},
+    "tip.bypass":       {"tr": "İşlemeyi anında devre dışı bırakır. Kuru sinyal aynı gecikmeyle "
+                         "hizalı tutulduğu için A/B zamanda kaymaz; spektrumdaki mavi alan "
+                         "da anında kaybolur.",
+                         "en": "Disables processing instantly. The dry signal stays aligned at the "
+                         "same latency, so A/B never drifts in time; the blue area in the spectrum "
+                         "disappears immediately."},
+
+    # ---- card titles ----
+    "card.routing":     {"tr": "YÖNLENDİRME", "en": "ROUTING"},
+    "card.processing":  {"tr": "İŞLEME", "en": "PROCESSING"},
+    "card.levels":      {"tr": "SEVİYELER", "en": "LEVELS"},
+    "card.spectrum":    {"tr": "TAYF", "en": "SPECTRUM"},
+    "card.ai":          {"tr": "AI / GELİŞMİŞ", "en": "AI / ADVANCED"},
+
+    # ---- field labels ----
+    "f.source":         {"tr": "Kaynak (capture)", "en": "Source (capture)"},
+    "f.output":         {"tr": "Çıkış (DAC)", "en": "Output (DAC)"},
+    "f.buffer":         {"tr": "Tampon", "en": "Buffer"},
+    "f.backend":        {"tr": "Backend", "en": "Backend"},
+    "f.preset":         {"tr": "Ön ayar", "en": "Preset"},
+    "f.ai_effect":      {"tr": "AI etkisi", "en": "AI effect"},
+    "f.ai_quality":     {"tr": "AI kalite", "en": "AI quality"},
+    "f.ai_mode":        {"tr": "AI modu", "en": "AI mode"},
+    "f.apollo_profile": {"tr": "Apollo profili", "en": "Apollo profile"},
+    "f.apollo_model":   {"tr": "Apollo modeli", "en": "Apollo model"},
+
+    # ---- checkboxes ----
+    "chk.exclusive":    {"tr": "WASAPI exclusive  ·  bit-perfect, mikser yeniden örnekleme yok",
+                         "en": "WASAPI exclusive  ·  bit-perfect, no mixer resampling"},
+    "chk.polish":       {"tr": "AI üzerine DSP cilası  ·  hava + sıcaklık + genişlik",
+                         "en": "DSP polish over AI  ·  air + warmth + width"},
+    "chk.delim":        {"tr": "Dinamik geri kazanım (De-limiter)  ·  +1.1 s gecikme",
+                         "en": "Dynamic recovery (De-limiter)  ·  +1.1 s latency"},
+    "chk.delim.nomodel":{"tr": "Dinamik geri kazanım (De-limiter) — model yok (models/delimiter)",
+                         "en": "Dynamic recovery (De-limiter) — model missing (models/delimiter)"},
+    "tip.delim":        {"tr": "Mastering limitleyicisinin ezdiği vuruşları geri getirir (her arka "
+                         "ucun önünde çalışır). Limitsiz kayıtlara dokunmaz. Geri gelen tepelere yer "
+                         "açmak için çıkış daha sessizdir: amfiden sesi açın. BYPASS (B) orijinali "
+                         "aynı ortalama seviyeye indirerek çalar, A/B adil kalır. En iyi sonuç "
+                         "Apollo ya da 'Transparent' preset ile; Music Restore'un kompresörü "
+                         "dinamiği yeniden sıkıştırır.",
+                         "en": "Brings back the hits a mastering limiter crushed (runs ahead of every "
+                         "backend). It leaves unlimited recordings alone. The output is quieter to make "
+                         "room for the recovered peaks: turn up the amp. BYPASS (B) plays the original "
+                         "at the same average level, so A/B stays fair. Best with Apollo or the "
+                         "'Transparent' preset; Music Restore's compressor re-squashes the dynamics."},
+
+    # ---- AI quality items ----
+    "aiq.standard": {"tr": "Standart · gecikme 0.64 s · 2.3x", "en": "Standard · latency 0.64 s · 2.3x"},
+    "aiq.high":     {"tr": "Yüksek · gecikme 0.64 s · 1.6x",   "en": "High · latency 0.64 s · 1.6x"},
+    "aiq.max":      {"tr": "Maksimum · gecikme 1.28 s · 2.2x", "en": "Maximum · latency 1.28 s · 2.2x"},
+    "aiq.native":   {"tr": "NATIVE · gecikme 5.1 s · 5.8x  (modelin eğitim penceresi)",
+                     "en": "NATIVE · latency 5.1 s · 5.8x  (model's training window)"},
+    "aiq.native4":  {"tr": "NATIVE + 4 adım · gecikme 5.1 s · 4.5x",
+                     "en": "NATIVE + 4 steps · latency 5.1 s · 4.5x"},
+    "aiq.native8":  {"tr": "NATIVE + 8 adım · gecikme 5.1 s · 3.0x  (en çok hesap)",
+                     "en": "NATIVE + 8 steps · latency 5.1 s · 3.0x  (most compute)"},
+    # ---- AI mode items ----
+    "aim.top15": {"tr": "Üst bant · 15 kHz üstü (güvenli)", "en": "Top band · above 15 kHz (safe)"},
+    "aim.top12": {"tr": "Geniş · 12 kHz üstü",              "en": "Wide · above 12 kHz"},
+    "aim.top10": {"tr": "Güçlü · 10 kHz üstü",              "en": "Strong · above 10 kHz"},
+    "aim.full":  {"tr": "TAM AI · modelin tamamı",          "en": "FULL AI · the whole model"},
+    "tip.ai_mode": {"tr": "Modelin çıktısının ne kadarı kullanılsın. Aşağı indikçe AI daha "
+                  "çok bandı yeniden üretir: etki artar, timbre değişme riski artar.",
+                  "en": "How much of the model's output is used. Lower means the AI regenerates more "
+                  "of the band: more effect, higher risk of timbre change."},
+    "tip.ai_gain": {"tr": "Üst bant modunda: üretilen bandın kazancı. TAM AI modunda: "
+                   "orijinal ile model arasındaki karışım (1.0 = tamamen model).",
+                   "en": "Top-band mode: gain of the regenerated band. FULL AI mode: blend between "
+                   "original and model (1.0 = fully model)."},
+    # ---- Apollo items ----
+    "apl.fast":     {"tr": "Hızlı · gecikme 1.25 s · 2.8x", "en": "Fast · latency 1.25 s · 2.8x"},
+    "apl.balanced": {"tr": "Dengeli · gecikme 2.5 s · 4.0x", "en": "Balanced · latency 2.5 s · 4.0x"},
+    "apl.best":     {"tr": "En iyi · gecikme 5.0 s · 4.3x",  "en": "Best · latency 5.0 s · 4.3x"},
+    "tip.apollo":   {"tr": "Apollo parça boyu. Büyük parça = daha çok bağlam ve daha yüksek "
+                   "verim, daha çok gecikme.",
+                   "en": "Apollo chunk size. Bigger chunk = more context and higher fidelity, more "
+                   "latency."},
+    "apv.finetuned":{"tr": "İnce ayarlı · AudioEnhancer eğitimi (önerilen)",
+                     "en": "Fine-tuned · AudioEnhancer training (recommended)"},
+    "apv.original":{"tr": "Orijinal · JusperLee", "en": "Original · JusperLee"},
+    "tip.apollo_model": {"tr": "İnce ayarlı: Opus/AAC/Vorbis/MP3 + DSD klasik ile yeniden eğitildi. "
+                   "Görülmemiş kayıtlarda tayf hatası pop'ta %22, klasikte %27 daha düşük; "
+                   "orijinalin dalga biçimini bozma sorunu (SI-SNR 12 dB) giderildi (20 dB). "
+                   "Not: AAC 256 gibi çok yüksek kaliteli kaynaklarda bypass daha iyi.",
+                   "en": "Fine-tuned: retrained on Opus/AAC/Vorbis/MP3 + DSD classical. On unseen "
+                   "records the spectral error is 22% lower for pop, 27% for classical; the original's "
+                   "waveform-distortion issue (SI-SNR 12 dB) is fixed (20 dB). Note: for very high "
+                   "quality sources like AAC 256, bypass is better."},
+    # ---- buffer items ----
+    "buf.low":  {"tr": "Düşük gecikme", "en": "Low latency"},
+    "buf.norm": {"tr": "Normal", "en": "Normal"},
+    "buf.safe": {"tr": "Güvenli (atlama olursa)", "en": "Safe (if dropouts occur)"},
+
+    # ---- status / dynamic messages ----
+    "st.stopped":       {"tr": "Durdu.", "en": "Stopped."},
+    "st.loading_delim": {"tr": "De-limiter yükleniyor...", "en": "Loading De-limiter..."},
+    "st.loading_apollo":{"tr": "Apollo modeli yükleniyor (~2 s)...", "en": "Loading Apollo model (~2 s)..."},
+    "st.loading_ai":    {"tr": "AI modeli (FlashSR) GPU'ya yükleniyor, ilk açılışta ~15 s...",
+                         "en": "Loading AI model (FlashSR) onto the GPU, ~15 s on first start..."},
+    "st.pick_device":   {"tr": "Bir kaynak ve bir çıkış cihazı seçin.",
+                         "en": "Select a source and an output device."},
+    "st.same_device":   {"tr": "Kaynak ve Çıkış aynı cihaz - bu besleme döngüsü yaratır. "
+                         "Farklı bir yakalama kaynağı seçin (VB-CABLE ya da sessiz bir cihazın loopback'i).",
+                         "en": "Source and Output are the same device - that would feed back. Pick a "
+                         "different capture source (VB-CABLE, or loopback of a silent device)."},
+    "st.failed":        {"tr": "Başlatılamadı: {err}", "en": "Failed to start: {err}"},
+    "st.applying_ai":   {"tr": "AI ayarı uygulanıyor - model yeniden yükleniyor, ~15 s...",
+                         "en": "Applying AI setting - reloading model, ~15 s..."},
+    "st.applying_delim":{"tr": "De-limiter ayarı uygulanıyor - yeniden başlatılıyor...",
+                         "en": "Applying De-limiter setting - restarting..."},
+    "st.restart_buffer":{"tr": "Yeni tamponla yeniden başlatılıyor - AI modeli yeniden "
+                         "yükleniyor, ~15 s...",
+                         "en": "Restarting with new buffer - reloading the AI model, ~15 s..."},
+    "st.running":       {"tr": "ÇALIŞIYOR - ", "en": "Running - "},
+    "st.bypass_head":   {"tr": "BYPASS (orijinal) - ", "en": "BYPASS (original) - "},
+    "st.dropouts":      {"tr": "düşmeler: under={under} over={over}",
+                         "en": "dropouts: under={under} over={over}"},
+    "st.delim_line":    {"tr": "De-limiter: {dev} {ms:.0f} ms/743 ms · kazanç ort {gain:.2f} · "
+                         "A/B eşitleme {match:+.1f} dB",
+                         "en": "De-limiter: {dev} {ms:.0f} ms/743 ms · mean gain {gain:.2f} · "
+                         "A/B match {match:+.1f} dB"},
+    "st.rate_req":      {"tr": "(istenen {req}!)", "en": "(requested {req}!)"},
+    "notify.started":   {"tr": "İyileştirme başlatıldı.", "en": "Enhancement started."},
+    "tray.running":     {"tr": "Sistem tepsisinde çalışmaya devam ediyor.",
+                         "en": "Still running in the tray."},
+
+    # ---- tray menu ----
+    "tray.toggle": {"tr": "Başlat/Durdur", "en": "Start/Stop"},
+    "tray.show":   {"tr": "Göster", "en": "Show"},
+    "tray.quit":   {"tr": "Çıkış", "en": "Quit"},
+
+    # ---- backend combo ----
+    "be.model_missing": {"tr": "(model kurulu değil)", "en": "(model not installed)"},
+    "tip.be_ai": {"tr": "Başlatınca yüklenir (~15 s, ~4 GB VRAM). ~0.7 s gecikme ekler: "
+                 "müzik için harika, video dudak senkronu için değil.",
+                 "en": "Loads on Start (~15 s, ~4 GB VRAM). Adds ~0.7 s latency: great for music, "
+                 "not for video lip-sync."},
+    "tip.be_apollo": {"tr": "Müzik onarım modeli: kayıplı codec hasarını giderir. Native "
+                      "stereo, 0.07 GB VRAM, ~2 s yükleme.",
+                      "en": "Music-repair model: fixes lossy-codec damage. Native stereo, "
+                      "0.07 GB VRAM, ~2 s load."},
+    "tip.preset_dsp_only": {"tr": "Ön ayarlar yalnızca DSP backend'i etkiler",
+                            "en": "Presets apply to the DSP backend only"},
+    "tip.gain_apollo": {"tr": "Apollo: kuru/ıslak karışım (1.0 = tamamen model)",
+                        "en": "Apollo: dry/wet blend (1.0 = fully model)"},
+    "tip.gain_topband": {"tr": "Üst bant: üretilen bandın kazancı; TAM AI: karışım",
+                         "en": "Top band: gain of the regenerated band; FULL AI: blend"},
+
+    # ---- spectrum ----
+    "spec.empty":  {"tr": "başlatınca spektrum görünür", "en": "spectrum appears when started"},
+    "spec.dry":    {"tr": "— giriş (kaynak)", "en": "— input (source)"},
+    "spec.wet":    {"tr": "— çıkış (işlenmiş)", "en": "— output (processed)"},
+}
+
+
+def set_lang(code: str) -> None:
+    global _LANG
+    _LANG = code if code in _AVAILABLE else "tr"
+
+
+def get_lang() -> str:
+    return _LANG
+
+
+def t(key: str, **fmt) -> str:
+    entry = _S.get(key)
+    if entry is None:
+        return key
+    s = entry.get(_LANG) or entry.get("tr") or key
+    if fmt:
+        try:
+            s = s.format(**fmt)
+        except (KeyError, IndexError):
+            pass
+    return s

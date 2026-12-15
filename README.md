@@ -1,0 +1,335 @@
+<div align="center">
+
+# 🎚️ AudioEnhancer
+
+### Real-time AI / DSP audio restoration for Windows
+
+**Rebuild the high frequencies that lossy codecs destroy — and deliver a genuine 24-bit / 96&nbsp;kHz stream to your DAC over WASAPI exclusive.**
+
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white)](https://hopetech.tr/software/audio-enhancer/)
+[![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#-installation)
+[![GUI](https://img.shields.io/badge/GUI-PyQt5-41CD52?logo=qt&logoColor=white)](#-usage)
+[![AI](https://img.shields.io/badge/AI-FlashSR%20·%20Apollo%20·%20De--Limiter-8A2BE2)](#-restoration-engines)
+[![Website](https://img.shields.io/badge/web-hopetech.tr-4da3ff)](https://hopetech.tr/software/audio-enhancer/)
+
+<img src="docs/img/main-window-en.png" alt="AudioEnhancer main window (English)" width="820">
+
+**English** · [Türkçe](#-türkçe-özet)
+
+</div>
+
+---
+
+## ✨ What is this?
+
+Lossy encoders — 128–192&nbsp;kbps MP3, YouTube, browser audio, low-bitrate streams — low-pass the
+signal and bake in artifacts. The original high-frequency content is **gone**. AudioEnhancer is a
+local, real-time tool that captures whatever Windows is playing, **re-synthesises plausible high
+frequency content**, rebalances the sound, and hands your DAC a clean, unresampled **24-bit / 96&nbsp;kHz**
+stream over WASAPI **exclusive** mode (no hidden mixer resampling).
+
+It is a **fix for lossy sources**. It cannot recover data that was never there — but it can make
+band-limited, harsh, over-compressed material sound dramatically closer to hi-fi. Already-lossless
+Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
+[Qobuz / ASIO](#qobuz--asio--leave-it-bit-perfect) below.
+
+> **Built around a real chain:** source → capture → restore → 96&nbsp;kHz exclusive → USB DAC → amp → bookshelf speakers.
+> The same ideas apply to any DAC/amp/speaker setup.
+
+---
+
+## 🚀 Highlights
+
+- **Three restoration engines** — psychoacoustic **DSP**, neural **FlashSR** super-resolution, and **Apollo** music restoration — plus an optional **De-Limiter** stage.
+- **True 96&nbsp;kHz output** via high-quality SRC (`soxr`) + WASAPI **exclusive** (bypasses the Windows mixer).
+- **Real-time & low-latency** — driver callbacks only move memory; all DSP runs on a worker thread.
+- **Live metering** — spectrum analyzer and level meters so you can see exactly what is happening.
+- **Dark "hi-fi" theme** and a **bilingual UI** (English / Türkçe), switchable on the fly.
+- **Lives in the system tray** — closing the window keeps processing; your settings persist between runs.
+- **Tiny 8.5&nbsp;MB installer** that fetches the Python runtime, PyTorch (CUDA) and the AI models **from their official public sources** on first run — nothing huge is pre-bundled.
+- **Runs DSP-only without a GPU** — the app starts and the DSP backend works even if torch/models are absent; AI rows simply grey out.
+
+---
+
+## 🧠 Restoration engines
+
+Pick a backend from the **Backend** combo. Each engine targets a different kind of damage.
+
+### 1 · DSP Restore *(default)*
+Psychoacoustic reconstruction in the frequency domain — no neural net, essentially **0&nbsp;ms** added latency.
+Works on everything (including video, where latency matters) and on any machine.
+
+- **Harmonic exciter (bandwidth extension):** regenerates the ~14–22&nbsp;kHz octave the codec removed by frequency-doubling the band just below the cutoff.
+- **3-band compressor:** evens out badly-mastered / lossy material.
+- **Stereo imager:** gentle widening with mono-bass protection.
+- **Soft-knee limiter:** guarantees the output ceiling.
+
+### 2 · AI Super-Resolution (FlashSR)
+A neural net *synthesises* the missing octave instead of guessing from what is left. Model:
+**FlashSR** (Im & Nam, KAIST; weights published by LAION) — a *one-step distilled* AudioSR, which is what
+makes real-time operation possible.
+
+- Genuinely reconstructs 16–23&nbsp;kHz content that is **not in the source at all**.
+- Runs locally on the GPU at **~2.9× real-time** (RTX 3090), ~640&nbsp;ms model latency.
+- The ~0.8&nbsp;s delay is **fine for music** but breaks video lip-sync — which is why DSP stays the default.
+- **Mid-only inference + top-band-only blending:** the model processes the mid signal and only the restored
+  high band (>15&nbsp;kHz) is added back; the audible band you already have is never altered, and the original
+  stereo field is preserved exactly.
+
+Measured reconstruction on band-limited music: energy in 16–23&nbsp;kHz rises from **3.9e-09 (nothing) to 8.7e-03** —
+the model truly fills in the removed octave. Full details in [docs/AI_BACKEND.md](docs/AI_BACKEND.md).
+
+### 3 · Apollo (music restoration)
+A music-restoration backend with selectable **profiles** and **variants** (the **Apollo** combo). It targets
+artifacts from low-bitrate lossy codecs. Weights and code come from the official public repositories
+(see [Model credits](#-model-credits--licenses)); if the model is not installed, the option is unavailable.
+
+### 4 · De-Limiter *(optional stage)*
+Detects and reduces **over-limiting** ("brickwalling"), recovering dynamics in over-compressed masters.
+It needs the AI stack (torch), so it is only available when the AI components are installed — otherwise it is
+silently skipped.
+
+---
+
+## 🎛️ DSP chain & metering
+
+The DSP path, in order:
+
+```
+pre-EQ (native rate) ─▶ soxr SRC → 96 kHz ─▶ exciter ─▶ 3-band comp ─▶ stereo ─▶ limiter
+```
+
+Resampling happens **before** the exciter so generated harmonics fold above 24&nbsp;kHz (inaudible) rather
+than aliasing into the audible band. The UI shows a **live spectrum** and **peak/RMS level meters**, plus the
+negotiated output rate, drop/underrun counters, and the exact AI latency when a neural backend is active.
+
+---
+
+## 🖥️ Screenshots
+
+**English interface**
+
+<img src="docs/img/main-window-en.png" alt="AudioEnhancer — English UI" width="760">
+
+**Türkçe arayüz** (dil combo'sundan anında geçiş)
+
+<img src="docs/img/main-window-tr.png" alt="AudioEnhancer — Turkish UI" width="760">
+
+---
+
+## 📦 Installation
+
+### Option A — Windows installer (recommended)
+
+Download the small bootstrap installer from the project page and run it:
+
+> 🔗 **https://hopetech.tr/software/audio-enhancer/**
+> `AudioEnhancer_Setup_1.0.0.exe` — **~8.5&nbsp;MB**
+
+The installer is a tiny bootstrap. On first run it **downloads everything it needs from the official public
+sources** — the embedded Python runtime (python.org), PyTorch + torchaudio (CUDA build, PyTorch index), and the
+AI model weights (HuggingFace / GitHub) — then installs into your user profile
+(`%LOCALAPPDATA%\AudioEnhancer`, **no admin rights required**) and creates Desktop + Start-Menu shortcuts.
+
+- Nothing large is pre-bundled or mirrored; each component comes from its upstream source.
+- An **NVIDIA GPU (CUDA)** gives the best results for the AI engines; the DSP backend runs on CPU.
+- The installer is **not code-signed** — Windows SmartScreen may warn on first run (*More info → Run anyway*).
+
+### Option B — From source
+
+```bash
+git clone https://github.com/umutcanozcann/AudioEnhancer.git
+cd AudioEnhancer
+pip install -r requirements.txt        # numpy scipy soxr sounddevice PyAudioWPatch soundfile PyQt5
+python run_enhancer.pyw
+```
+
+For the **AI engines** you additionally need a CUDA build of `torch` + `torchaudio`, `librosa`, and the model
+weights:
+
+```bash
+python tools/download_model.py         # ~3.1 GB → models/flashsr
+```
+
+Once the weights exist, the AI rows become selectable. **Without them the app still runs** on the DSP backend.
+
+---
+
+## 🎧 Audio routing (Windows)
+
+The enhancer captures from a **Source**, processes, and plays to an **Output** (your DAC). Source and Output
+must be **different devices** (or you get a feedback loop). Two clean ways to feed it every app's sound:
+
+### A — VB-CABLE *(recommended, cleanest)*
+1. Install **VB-CABLE** (VB-Audio Virtual Cable — free).
+2. **Restart AudioEnhancer** after installing (PortAudio caches the device list at startup).
+3. Windows *Sound → Playback*: set **CABLE Input** as the **Default Device**.
+4. In AudioEnhancer: **Source = CABLE Output**, **Output = your USB DAC**.
+
+Now every app plays into the cable, the enhancer captures it, and only the processed 96&nbsp;kHz stream reaches
+the DAC. No feedback, no double audio.
+
+### B — Loopback of a silent device *(no extra driver)*
+1. Windows *Sound*: set the **default device to your onboard audio** with **nothing plugged into its jacks**
+   (effectively silent).
+2. In AudioEnhancer: **Source = "Speakers (Realtek) [loopback]"**, **Output = your USB DAC**.
+
+Apps play to the silent device, the enhancer loopback-captures that stream, processes it, and sends the result
+to your DAC. Different devices ⇒ no feedback.
+
+> ⚠️ Do **not** set Source and Output to the same device.
+
+---
+
+## 🔌 WASAPI exclusive & the output rate
+
+This app's PortAudio build has no ASIO host API, so it can't open a DAC's ASIO driver directly — but it doesn't
+need to. **WASAPI exclusive** also bypasses the Windows mixer and delivers an unresampled 24/96 stream. The app
+reads back the *negotiated* rate and shows it in the status line, so you can confirm you are really getting
+96&nbsp;kHz. (Shared mode is locked to the endpoint mix rate — which is why exclusive is used.)
+
+### Qobuz / ASIO — leave it bit-perfect
+Qobuz streams **lossless** FLAC and, via **ASIO**, sends it bit-perfect straight to your DAC, bypassing the
+entire Windows audio engine. Two consequences:
+
+- WASAPI loopback / VB-CABLE **cannot capture an ASIO stream** — it never touches the mixer, so the enhancer
+  does not see Qobuz-over-ASIO by design.
+- Qobuz is already Hi-Fi. Running restoration on lossless audio invents nothing useful and breaks bit-perfect
+  playback.
+
+**Recommendation:** keep Qobuz on its ASIO path, untouched. Use the enhancer for the lossy sources (YouTube,
+browser, low-bitrate) that actually benefit.
+
+---
+
+## 🎚️ Presets
+
+| Preset | For | Notes |
+|---|---|---|
+| **Music Restore** | general lossy music | balanced exciter + 3-band + gentle width |
+| **YouTube Fix** | harsh / low-bitrate | stronger exciter, tames 3&nbsp;kHz harshness |
+| **Gentle** | already-decent sources | light touch, no multiband |
+| **Transparent (bypass DSP)** | A/B reference | subsonic filter + safety limiter only |
+
+AI quality (for the neural engines) is exposed as **AI kalite / AI quality** plus a **DSP cilası / DSP polish**
+checkbox that applies the gentle air/warmth shelves and stereo widening *after* the AI reconstruction.
+
+---
+
+## 🛠️ Usage
+
+- **Language:** the combo at the top switches the whole UI between **English** and **Türkçe** instantly; the
+  choice is saved.
+- **Tray:** the app keeps running in the system tray when you close the window. Use the tray menu to restore or quit.
+- **Persistence:** input/output device, backend, preset, quality and language are remembered across runs.
+- **Devices:** pick any **Source** and **Output**; use *Refresh* to re-enumerate (a full restart is safest after
+  installing a new driver).
+
+---
+
+## 🏗️ Architecture
+
+```
+Source (VB-CABLE Output / loopback)                    Output (DAC)
+        │ capture callback                                   ▲ output callback
+        ▼ (memcpy only)                                      │ (memcpy only)
+   ┌─────────┐        ┌──────────────────────────┐     ┌─────────┐
+   │ in ring │──────▶ │  worker thread: backend   │────▶│ out ring│
+   └─────────┘        │  DSP chain / AI model     │     └─────────┘
+                      └──────────────────────────┘
+```
+
+- Audio driver callbacks only move data; **all DSP runs on a worker thread** (real-time-safe, no allocation in callbacks).
+- Capture and DAC run on independent clocks; the **ring buffers** absorb jitter and bound drift (rare drop/underrun, counted in the UI).
+- Measured DSP cost: ~0.5&nbsp;ms per 512-frame block ⇒ **~22× real-time on CPU**.
+- FlashSR streaming uses overlap-add with a sin²/cos² crossfade to turn a fixed-window model into a continuous stream, with warmup-at-load so the first block already runs at full speed.
+
+---
+
+## ✅ Verification status
+
+What is verified in software (this build):
+
+- **DSP chain correctness** — self-test passes: exact block-size invariance, ~5.5× top-octave reconstruction from the exciter, limiter ceiling respected.
+- **Engine threading / ring-buffer** — headless simulation passes (continuous 96&nbsp;kHz output, tone preserved, no under/overruns).
+- **WASAPI exclusive 96&nbsp;kHz negotiates OK** on a USB DAC; shared mode confirmed locked to the endpoint mix rate.
+- **GUI / tray** construct and enumerate devices correctly.
+- **AI backend (FlashSR):** loads and runs on an RTX 3090; end-to-end streaming at **2.9× real-time**, ~640&nbsp;ms model latency, output peak within the limiter ceiling; reconstruction measured on band-limited music (16–23&nbsp;kHz energy 3.9e-09 → 8.7e-03).
+
+*Not exercised here:* the live end-to-end real-time path (opening a live capture + exclusive DAC stream simultaneously) — starting exclusive output seizes the DAC and would interrupt active playback. That final confirmation is a live run on your machine.
+
+---
+
+## 📁 Project layout
+
+```
+audioenhancer/
+  app.py              # entry point
+  config.py           # persisted settings (device, backend, language, ...)
+  engine.py           # worker thread + ring-buffer orchestration
+  ringbuffer.py       # lock-free audio ring buffers
+  audio_devices.py    # device enumeration / loopback
+  dsp/                # exciter, compressor, limiter, stereo, SRC
+  backends/           # dsp_backend, ai_backend (FlashSR), apollo_backend, delimiter_backend
+  gui/                # main_window, theme (dark hi-fi QSS), i18n, meters, spectrum
+installer/
+  setup_portable.py   # the bootstrap installer source (downloads runtime + models)
+tools/
+  download_model.py   # fetch FlashSR weights (~3.1 GB)
+  offline_process.py  # batch/offline processing + DSP self-test
+docs/
+  AI_BACKEND.md       # FlashSR deep-dive (latency, quality, design decisions)
+  img/                # screenshots used in this README
+models/               # downloaded weights (NOT committed — see .gitignore)
+```
+
+---
+
+## 🧾 Model credits & licenses
+
+AudioEnhancer itself is provided by **HopeTech**. The AI components are third-party works, downloaded on first
+run from their official public sources and **remaining under their own licenses**:
+
+| Component | Source | License |
+|---|---|---|
+| **FlashSR** (audio super-resolution) | HuggingFace · `laion/FlashSR_One-step_Versatile_Audio_Super-resolution` · [paper](https://arxiv.org/abs/2501.10807) | see repository |
+| **Apollo** (music restoration) | HuggingFace · `JusperLee/Apollo` + GitHub · `JusperLee/Apollo` | CC BY-SA 4.0 |
+| **De-Limiter** | GitHub · `jeonchangbin49/De-limiter` | MIT |
+| **PyTorch / torchaudio** | PyTorch index (CUDA build) | BSD-style |
+
+Please consult each upstream repository for the exact terms of the weights and code you download.
+
+---
+
+## 🔗 Links
+
+- 🌐 **Website / download:** https://hopetech.tr/software/audio-enhancer/
+- 📚 **FlashSR deep-dive:** [docs/AI_BACKEND.md](docs/AI_BACKEND.md)
+- 🐛 **Issues / discussion:** GitHub Issues on this repository
+
+---
+
+## 🇹🇷 Türkçe Özet
+
+**AudioEnhancer**, Windows'ta çalan sesi **gerçek zamanlı** olarak toparlayan, yerel bir uygulamadır. Kayıplı
+kaynaklar (YouTube, düşük bitrate MP3, tarayıcı sesi) tarafından yok edilen üst oktavı ya re-synthesize eder
+(FlashSR / Apollo) ya da psikoakustik DSP ile yeniden kurar; ardından DAC'inize **bozulmadan 24-bit / 96&nbsp;kHz**
+WASAPI **exclusive** çıkış verir.
+
+- **Üç motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
+- **Arayüz:** koyu "hi-fi" tema, **Türkçe/İngilizce** (anında geçiş), sistem tepsisinde çalışır, ayarlar kalıcı.
+- **Kurulum:** ~8.5&nbsp;MB'lık küçük kurulumcu, ilk çalıştırmada Python + PyTorch (CUDA) + modelleri **resmî public kaynaklardan** indirir; admin gerektirmez.
+- **GPU şart değil:** torch/modeller yoksa uygulama DSP modunda çalışmaya devam eder.
+
+Kayıpsız Hi-Res (Qobuz/ASIO) için bu uygulamaya gerek yok — onları bit-perfect bırakın; AudioEnhancer asıl
+**Kayıplı kaynaklar** içindir.
+
+---
+
+<div align="center">
+
+**HopeTech** · [hopetech.tr](https://hopetech.tr) · info@hopetech.tr
+
+*Made for lossy sources that deserve to sound better.*
+
+</div>
