@@ -1,0 +1,71 @@
+# Third-Party Licenses & Notices
+
+AudioEnhancer is provided by **HopeTech**. It depends on open-source Python packages and on third-party AI
+models. The AI models are **not bundled or redistributed** by this project — they are downloaded on first run
+from their official public sources and remain under their own terms.
+
+This file lists every component, its license, and its source.
+
+---
+
+## 1 · Python packages (runtime)
+
+| Package | Version (audited) | License | Source |
+|---|---|---|---|
+| [NumPy](https://github.com/numpy/numpy) | 2.x | BSD-3-Clause | github.com/numpy/numpy |
+| [SciPy](https://github.com/scipy/scipy) | 1.x | BSD-3-Clause | github.com/scipy/scipy |
+| [soxr (python-soxr)](https://github.com/dofuuz/python-soxr) | 1.x | MIT (wrapper) | github.com/dofuuz/python-soxr |
+| ↳ bundles **libsoxr** | — | **LGPL-2.1-or-later** | sourceforge.net/projects/soxr |
+| ↳ bundles **PFFFT** | — | BSD-like | bitbucket.org/jpommier/pffft |
+| ↳ bundles **nanobind** | — | BSD-3-Clause | github.com/wjakob/nanobind |
+| [sounddevice](https://github.com/mgeier/python-sounddevice) | 0.5.x | MIT | github.com/mgeier/python-sounddevice |
+| ↳ links **PortAudio** | — | MIT-style | portaudio.com |
+| [PyAudioWPatch](https://github.com/liftoff/PyAudioWPatch) | 0.2.x | Apache-2.0 | — |
+| [soundfile](https://github.com/bastibe/python-soundfile) | 0.12+ | BSD-3-Clause | github.com/bastibe/python-soundfile |
+| ↳ links/bundles **libsndfile** | — | **LGPL-2.1** | github.com/libsndfile/libsndfile |
+| [PyQt5](https://www.riverbankcomputing.com/software/pyqt/) | 5.15.x | **GPL-3.0-or-later** *or* Riverbank commercial | riverbankcomputing.com |
+| ↳ **Qt** libraries | 5.15.x | **LGPL-3.0** | qt.io |
+| [PyTorch](https://github.com/pytorch/pytorch) | 2.6.x | BSD-3-Clause | github.com/pytorch/pytorch |
+| [torchaudio](https://github.com/pytorch/audio) | 2.6.x | BSD-3-Clause | github.com/pytorch/audio |
+| [librosa](https://github.com/librosa/librosa) | 0.10+ / 1.x | ISC | github.com/librosa/librosa |
+| [huggingface_hub](https://github.com/huggingface/huggingface_hub) | 0.20+ | Apache-2.0 | github.com/huggingface/huggingface_hub |
+| [psutil](https://github.com/giampaolo/psutil) | 7.x | BSD-3-Clause | github.com/giampaolo/psutil |
+| [requests](https://github.com/psf/requests) | 2.x | Apache-2.0 | github.com/psf/requests |
+
+---
+
+## 2 · AI models (downloaded on first run — NOT bundled)
+
+| Model | Used for | Source | License |
+|---|---|---|---|
+| **FlashSR** | Audio super-resolution (high-bandwidth restoration) | Code: [jakeoneijk/FlashSR_Inference](https://github.com/jakeoneijk/FlashSR_Inference) · Weights: [jakeoneijk/FlashSR_weights](https://huggingface.co/jakeoneijk/FlashSR_weights) · Redistributed via [laion/FlashSR_One-step…](https://huggingface.co/laion/FlashSR_One-step_Versatile_Audio_Super-resolution) · Paper: [arXiv:2501.10807](https://arxiv.org/abs/2501.10807) (Im & Nam, KAIST, ICASSP 2025) | ⚠️ **No explicit license.** The upstream repo and weights carry **no LICENSE file / license tag**. The LAION *redistribution's* inference script (`enhance.py`) is **Apache-2.0**, but the model weights + original model code (`FlashSR/`, `TorchJaekwon/`) are unlicensed as published. **Confirm terms with the authors before any redistribution.** |
+| **Apollo** | Music restoration (lossy-codec repair) | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) · [HF JusperLee/Apollo](https://huggingface.co/JusperLee/Apollo) | **CC BY-SA 4.0** (attribution + share-alike) |
+| **De-Limiter** | De-limiting / dynamics recovery | [jeonchangbin49/De-limiter](https://github.com/jeonchangbin49/De-limiter) | **MIT** |
+
+---
+
+## 3 · Build tooling
+
+| Tool | License | Note |
+|---|---|---|
+| [PyInstaller](https://github.com/pyinstaller/pyinstaller) | GPL-2.0-or-later **with the PyInstaller bootloader exception** | The exception explicitly permits bundling the bootloader with non-GPL applications. |
+
+---
+
+## 4 · Compliance notes (copyleft components)
+
+- **PyQt5 (GPL-3.0) / Qt (LGPL-3.0):** AudioEnhancer's **source code is publicly available** in this repository.
+  PyQt5 is used under the GNU GPL v3. The LGPL components (Qt, libsndfile, libsoxr, PortAudio) are **dynamically
+  linked** (standard pip wheels), so users may replace/relink them and may reverse-engineer those libraries for the
+  purpose of debugging such modifications, as required by the LGPL.
+- **Apollo (CC BY-SA 4.0):** used as-is (downloaded, not modified or redistributed by this project). If adapted,
+  derivatives must be shared under CC BY-SA 4.0.
+- **FlashSR:** see the caveat above — **no explicit upstream license**. Treated as download-by-user only; this
+  project does not redistribute the weights or model code.
+- **Permissive packages** (MIT / BSD / Apache / ISC): attribution retained above; full license texts are available
+  in each upstream repository.
+
+---
+
+*Audit date: 2026-12-15. Versions reflect the environment used to build/verify v1.0.0; licenses are stable across
+minor versions unless noted upstream.*

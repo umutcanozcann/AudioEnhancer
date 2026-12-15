@@ -285,17 +285,25 @@ models/               # downloaded weights (NOT committed — see .gitignore)
 
 ---
 
-## 🧾 Model credits & licenses
+## 🧾 Third-party licenses & model credits
 
-AudioEnhancer itself is provided by **HopeTech**. The AI components are third-party works, downloaded on first
-run from their official public sources and **remaining under their own licenses**:
+AudioEnhancer itself is provided by **HopeTech**. It depends on open-source Python packages and on third-party AI
+models. The models are **not bundled** — they are downloaded on first run from their official public sources and
+remain under their own licenses. The full component-by-component list is in
+**[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)**.
 
 | Component | Source | License |
 |---|---|---|
-| **FlashSR** (audio super-resolution) | HuggingFace · `laion/FlashSR_One-step_Versatile_Audio_Super-resolution` · [paper](https://arxiv.org/abs/2501.10807) | see repository |
-| **Apollo** (music restoration) | HuggingFace · `JusperLee/Apollo` + GitHub · `JusperLee/Apollo` | CC BY-SA 4.0 |
-| **De-Limiter** | GitHub · `jeonchangbin49/De-limiter` | MIT |
-| **PyTorch / torchaudio** | PyTorch index (CUDA build) | BSD-style |
+| **FlashSR** (audio super-resolution) | [jakeoneijk/FlashSR_Inference](https://github.com/jakeoneijk/FlashSR_Inference) + [weights](https://huggingface.co/jakeoneijk/FlashSR_weights) · [paper](https://arxiv.org/abs/2501.10807) (KAIST) | ⚠️ **No explicit upstream license** (LAION redistribution's inference script is Apache-2.0) — verify with the authors |
+| **Apollo** (music restoration) | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) | **CC BY-SA 4.0** |
+| **De-Limiter** | [jeonchangbin49/De-limiter](https://github.com/jeonchangbin49/De-limiter) | **MIT** |
+| **PyTorch / torchaudio** | [pytorch](https://github.com/pytorch/pytorch) (CUDA build) | BSD-3-Clause |
+| **PyQt5 / Qt** (GUI) | [Riverbank](https://www.riverbankcomputing.com/software/pyqt/) | GPL-3.0 / LGPL-3.0 (source is public) |
+| **NumPy · SciPy · psutil** | upstream | BSD-3-Clause |
+| **soxr · soundfile · PortAudio · libsndfile · libsoxr** | upstream | MIT / BSD / LGPL (dynamically linked) |
+| **librosa** | upstream | ISC |
+| **huggingface_hub · requests · PyAudioWPatch** | upstream | Apache-2.0 |
+| **PyInstaller** (build) | upstream | GPL-2.0 + bootloader exception |
 
 Please consult each upstream repository for the exact terms of the weights and code you download.
 
