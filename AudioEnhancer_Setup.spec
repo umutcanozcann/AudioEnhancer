@@ -5,7 +5,7 @@ a = Analysis(
     ['installer/setup_portable.py'],
     pathex=[],
     binaries=[],
-    datas=[('audioenhancer', 'app_src'), ('app.ico', '.')],
+    datas=[('audioenhancer', 'app_src'), ('app.ico', '.'), ('LICENSE', '.'), ('THIRD-PARTY-LICENSES.md', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
