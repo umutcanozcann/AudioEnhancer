@@ -285,6 +285,12 @@ models/               # downloaded weights (NOT committed — see .gitignore)
 
 ---
 
+## 📄 License
+
+AudioEnhancer is licensed under the **GNU Affero General Public License v3.0 only** (AGPL-3.0-only); see [LICENSE](LICENSE). Anyone who distributes a modified version, or offers it to users over a network, must publish the complete source of that version under the same license. The third-party components and models below keep their own licenses.
+
+---
+
 ## 🧾 Third-party licenses & model credits
 
 AudioEnhancer itself is provided by **HopeTech**. It depends on open-source Python packages and on third-party AI
