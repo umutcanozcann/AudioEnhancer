@@ -46,7 +46,7 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 - **Live metering** — spectrum analyzer and level meters so you can see exactly what is happening.
 - **Dark "hi-fi" theme** and a **bilingual UI** (English / Türkçe), switchable on the fly.
 - **Lives in the system tray** — closing the window keeps processing; your settings persist between runs.
-- **Tiny 8.5&nbsp;MB installer** that fetches the Python runtime, PyTorch (CUDA) and the AI models **from their official public sources** on first run — nothing huge is pre-bundled.
+- **Tiny 8.4&nbsp;MB installer** that fetches the Python runtime, PyTorch (CUDA) and the AI models **from their official public sources** on first run — nothing huge is pre-bundled.
 - **Runs DSP-only without a GPU** — the app starts and the DSP backend works even if torch/models are absent; AI rows simply grey out.
 
 ---
@@ -124,7 +124,7 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 Download the small bootstrap installer from the project page and run it:
 
 > 🔗 **https://hopetech.tr/software/audio-enhancer/**
-> `AudioEnhancer_Setup_1.0.0.exe` — **~8.5&nbsp;MB**
+> `AudioEnhancer_Setup_1.1.0.exe` — **~8.4&nbsp;MB**
 
 The installer is a tiny bootstrap. On first run it **downloads everything it needs from the official public
 sources** — the embedded Python runtime (python.org), PyTorch + torchaudio (CUDA build, PyTorch index), and the
@@ -345,7 +345,7 @@ WASAPI **exclusive** çıkış verir.
 
 - **Üç motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
 - **Arayüz:** koyu "hi-fi" tema, **Türkçe/İngilizce** (anında geçiş), sistem tepsisinde çalışır, ayarlar kalıcı.
-- **Kurulum:** ~8.5&nbsp;MB'lık küçük kurulumcu, ilk çalıştırmada Python + PyTorch (CUDA) + modelleri **resmî public kaynaklardan** indirir; admin gerektirmez.
+- **Kurulum:** ~8.4&nbsp;MB'lık küçük kurulumcu, ilk çalıştırmada Python + PyTorch (CUDA) + modelleri **resmî public kaynaklardan** indirir; admin gerektirmez.
 - **GPU şart değil:** torch/modeller yoksa uygulama DSP modunda çalışmaya devam eder.
 
 Kayıpsız Hi-Res (Qobuz/ASIO) için bu uygulamaya gerek yok — onları bit-perfect bırakın; AudioEnhancer asıl
