@@ -4,12 +4,13 @@
 
 ### Real-time AI / DSP audio restoration for Windows
 
-**Rebuild the high frequencies that lossy codecs destroy — and deliver a genuine 24-bit / 96&nbsp;kHz stream to your DAC over WASAPI exclusive.**
+**Rebuild the high frequencies that lossy codecs destroy — and deliver a genuine 24-bit / 96&nbsp;kHz (or 192&nbsp;kHz) stream to your DAC over ASIO or WASAPI exclusive.**
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white)](https://hopetech.tr/software/audio-enhancer/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#-installation)
 [![GUI](https://img.shields.io/badge/GUI-PyQt5-41CD52?logo=qt&logoColor=white)](#-usage)
 [![AI](https://img.shields.io/badge/AI-FlashSR%20·%20Apollo%20·%20De--Limiter-8A2BE2)](#-restoration-engines)
+[![Output](https://img.shields.io/badge/output-ASIO%20·%20WASAPI%20exclusive-FF8C00)](#-asio-output--the-real-dac-clock)
 [![Website](https://img.shields.io/badge/web-hopetech.tr-4da3ff)](https://hopetech.tr/software/audio-enhancer/)
 
 <img src="docs/img/main-window-en.png" alt="AudioEnhancer main window (English)" width="820">
@@ -25,15 +26,15 @@
 Lossy encoders — 128–192&nbsp;kbps MP3, YouTube, browser audio, low-bitrate streams — low-pass the
 signal and bake in artifacts. The original high-frequency content is **gone**. AudioEnhancer is a
 local, real-time tool that captures whatever Windows is playing, **re-synthesises plausible high
-frequency content**, rebalances the sound, and hands your DAC a clean, unresampled **24-bit / 96&nbsp;kHz**
-stream over WASAPI **exclusive** mode (no hidden mixer resampling).
+frequency content**, rebalances the sound, and hands your DAC a clean **24-bit / 96&nbsp;kHz**
+stream (192&nbsp;kHz is also available) over **ASIO** or WASAPI **exclusive** (no hidden mixer resampling).
 
 It is a **fix for lossy sources**. It cannot recover data that was never there — but it can make
 band-limited, harsh, over-compressed material sound dramatically closer to hi-fi. Already-lossless
 Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 [Qobuz / ASIO](#qobuz--asio--leave-it-bit-perfect) below.
 
-> **Built around a real chain:** source → capture → restore → 96&nbsp;kHz exclusive → USB DAC → amp → bookshelf speakers.
+> **Built around a real chain:** source → capture → restore → 96&nbsp;kHz ASIO / exclusive → USB DAC → amp → bookshelf speakers.
 > The same ideas apply to any DAC/amp/speaker setup.
 
 ---
@@ -41,7 +42,8 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 ## 🚀 Highlights
 
 - **Three restoration engines** — psychoacoustic **DSP**, neural **FlashSR** super-resolution, and **Apollo** music restoration — plus an optional **De-Limiter** stage.
-- **True 96&nbsp;kHz output** via high-quality SRC (`soxr`) + WASAPI **exclusive** (bypasses the Windows mixer).
+- **ASIO output:** play straight to your DAC through its own ASIO driver, or use WASAPI **exclusive**. Both bypass the Windows mixer.
+- **True 96&nbsp;kHz or 192&nbsp;kHz output** via high-quality SRC (`soxr`), with the DAC's real clock measured before start.
 - **Real-time & low-latency** — driver callbacks only move memory; all DSP runs on a worker thread.
 - **Live metering** — spectrum analyzer and level meters so you can see exactly what is happening.
 - **Dark "hi-fi" theme** and a **bilingual UI** (English / Türkçe), switchable on the fly.
@@ -187,6 +189,8 @@ If an ASIO driver is installed, its devices appear in the **Output** list tagged
 audio stack; sound-wise it is equivalent to WASAPI exclusive (both deliver the samples unchanged). Set
 `AUDIOENHANCER_NO_ASIO=1` to keep ASIO drivers from being loaded.
 
+ASIO is used for output only. ASIO is a trademark and software of Steinberg Media Technologies GmbH.
+
 Before starting, the app plays ~1 s of silence and times the DAC. A DAC that accepts 96 kHz but really runs at
 88.2 kHz would play slow and flat, so the output is then produced at the measured rate and the status box says so.
 
@@ -198,7 +202,7 @@ in `%APPDATA%\AudioEnhancer\config.json`.
 
 ## 🔌 WASAPI exclusive & the output rate
 
-You don't need ASIO: **WASAPI exclusive** also bypasses the Windows mixer and delivers an unresampled 24/96 stream.
+No ASIO driver? **WASAPI exclusive** also bypasses the Windows mixer and delivers an unresampled 24/96 stream.
 The status line shows the rate the stream really runs at, so you can confirm you are getting 96&nbsp;kHz. (Shared mode is locked to the endpoint mix rate — which is why exclusive is used.)
 
 ### Qobuz / ASIO — leave it bit-perfect
@@ -340,10 +344,11 @@ Please consult each upstream repository for the exact terms of the weights and c
 
 **AudioEnhancer**, Windows'ta çalan sesi **gerçek zamanlı** olarak toparlayan, yerel bir uygulamadır. Kayıplı
 kaynaklar (YouTube, düşük bitrate MP3, tarayıcı sesi) tarafından yok edilen üst oktavı ya re-synthesize eder
-(FlashSR / Apollo) ya da psikoakustik DSP ile yeniden kurar; ardından DAC'inize **bozulmadan 24-bit / 96&nbsp;kHz**
-WASAPI **exclusive** çıkış verir.
+(FlashSR / Apollo) ya da psikoakustik DSP ile yeniden kurar; ardından DAC'inize **ASIO** ya da
+WASAPI **exclusive** üzerinden **24-bit / 96&nbsp;kHz** (isterseniz 192&nbsp;kHz) çıkış verir.
 
 - **Üç motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
+- **ASIO çıkışı:** DAC'inizin kendi ASIO sürücüsüyle doğrudan çalar; ASIO sürücüsü yoksa WASAPI exclusive kullanılır. İkisi de Windows karıştırıcısını atlar.
 - **Arayüz:** koyu "hi-fi" tema, **Türkçe/İngilizce** (anında geçiş), sistem tepsisinde çalışır, ayarlar kalıcı.
 - **Kurulum:** ~8.4&nbsp;MB'lık küçük kurulumcu, ilk çalıştırmada Python + PyTorch (CUDA) + modelleri **resmî public kaynaklardan** indirir; admin gerektirmez.
 - **GPU şart değil:** torch/modeller yoksa uygulama DSP modunda çalışmaya devam eder.
