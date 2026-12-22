@@ -37,11 +37,12 @@ class ApolloBackend(EnhancerBackend):
                  model_dir: str | None = None, device: str = "cuda",
                  profile: str = "balanced", blend: float = 1.0,
                  variant: str = "original",
-                 polish: bool = True, lazy: bool = False):
+                 polish: bool = True, lazy: bool = False, pace: float = 0.0):
         self.out_rate = out_rate
         self.in_rate = in_rate
         self.channels = channels
         self.blend = float(blend)
+        self.pace = pace            # see ApolloStreamer: spreads the GPU load
         self.profile = profile if profile in APOLLO_PROFILES else "balanced"
         self.variant = variant if variant in VARIANTS else "original"
         if self.variant == "finetuned":
@@ -81,7 +82,8 @@ class ApolloBackend(EnhancerBackend):
             self._model = ApolloStreamer(self.model_dir, device=device,
                                          profile=self.profile,
                                          channels=self.channels,
-                                         variant=self.variant)
+                                         variant=self.variant,
+                                         pace=self.pace)
             self._reason = ""
         except Exception as e:
             self._model = None

@@ -31,6 +31,7 @@ from audioenhancer.engine import Engine                  # noqa: E402
 
 
 def pick(lst, dev_id):
+    dev_id = devs.resolve_id(lst, dev_id)
     for d in lst:
         if d.id == dev_id:
             return d

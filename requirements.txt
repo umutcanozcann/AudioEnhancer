@@ -2,7 +2,7 @@
 numpy>=1.24
 scipy>=1.10
 soxr>=0.3           # SoX resampler (stateful streaming SRC to 96 kHz)
-sounddevice>=0.4.6  # WASAPI output (exclusive) + normal capture
+sounddevice>=0.5.6  # WASAPI/ASIO output + normal capture
 PyAudioWPatch>=0.2.12.6  # WASAPI loopback capture (not in stock PortAudio build)
 soundfile>=0.12     # offline file I/O (reads MP3/FLAC/WAV)
 

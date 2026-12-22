@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .. import audio_devices as devs
+from .. import __version__, audio_devices as devs, updates
 from ..backends import AIBackend, ApolloBackend, DSPBackend
 from ..backends.apollo_model import is_installed as apollo_installed
 try:  # De-limiter needs the AI stack (torch); absent in the DSP-only build
@@ -17,7 +17,7 @@ except ImportError:
         return False
 from ..config import Config
 from ..dsp import default_presets
-from ..engine import Engine
+from ..engine import Engine, probe_output_rate
 from ..toast import notify
 from .i18n import t, set_lang, get_lang
 from .meters import LevelMeter
@@ -63,6 +63,7 @@ APOLLO_VARIANT_ITEMS = [
     ("apv.finetuned", "finetuned"),
     ("apv.original", "original"),
 ]
+OUT_RATE_ITEMS = [("rate.96", 96000), ("rate.192", 192000)]
 BUFFER_ITEMS = [
     ("buf.low", "low"),
     ("buf.norm", "normal"),
@@ -87,10 +88,13 @@ def _make_icon(active: bool) -> QtGui.QIcon:
 
 
 class MainWindow(QtWidgets.QMainWindow):
+    _update_found = QtCore.pyqtSignal(str, str)   # emitted from the check thread
+
     def __init__(self, cfg: Config):
         super().__init__()
         self.cfg = cfg
         self.engine = Engine()
+        self._run_rate = cfg.out_rate   # rate the DAC really runs at
         self.presets = default_presets()
         self._sources: list[devs.Device] = []
         self._outputs: list[devs.Device] = []
@@ -99,16 +103,25 @@ class MainWindow(QtWidgets.QMainWindow):
         set_lang(getattr(cfg, "language", "tr") or "tr")
         self.setWindowTitle(t("win.title"))
         self.setWindowIcon(_make_icon(False))
+        # Widgets fire change signals while they are being filled. Saving then
+        # would overwrite the stored settings with half-restored defaults.
+        self._restoring = True
         self._build_ui()
         self._refresh_devices()
         self._restore_selection()
         self._update_preset_enabled()
+        self._update_output_enabled()
+        self._restoring = False
 
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(40)  # ~25 Hz UI refresh
 
         self._build_tray()
+        self._update_found.connect(self._show_update)
+        if cfg.check_updates:
+            QtCore.QTimer.singleShot(1500, lambda: updates.check_async(
+                __version__, cfg.skip_version, self._update_found.emit))
         if cfg.autostart:
             QtCore.QTimer.singleShot(300, self._start)
 
@@ -258,6 +271,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._fill_combo(self.cbo_buffer, BUFFER_ITEMS)
         self.cbo_buffer.setCurrentIndex(1)  # normal
 
+        self.cbo_rate = QtWidgets.QComboBox()
+        self._fill_combo(self.cbo_rate, OUT_RATE_ITEMS)
+
         btn_refresh = QtWidgets.QPushButton(t("btn.refresh"))
         btn_refresh.clicked.connect(self._refresh_devices)
         src_row = QtWidgets.QHBoxLayout()
@@ -280,6 +296,7 @@ class MainWindow(QtWidgets.QMainWindow):
         f, v = card("card.routing")
         field(v, "f.source", self._wrap(src_row))
         field(v, "f.output", self.cbo_output)
+        field(v, "f.out_rate", self.cbo_rate)
         field(v, "f.buffer", self.cbo_buffer)
         v.addWidget(self.chk_excl)
         left.addWidget(f)
@@ -324,6 +341,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_preset.currentTextChanged.connect(self._on_preset_changed)
         self.cbo_backend.currentIndexChanged.connect(self._on_backend_changed)
         self.cbo_buffer.currentIndexChanged.connect(self._on_buffer_changed)
+        self.cbo_rate.currentIndexChanged.connect(self._on_buffer_changed)
         self.cbo_ai_quality.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.chk_polish.stateChanged.connect(self._on_ai_setting_changed)
         self.chk_delim.stateChanged.connect(self._on_delim_changed)
@@ -385,7 +403,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_setting_changed(self, *_a):
         """Any on-screen setting persists immediately (survives restart)."""
+        self._update_output_enabled()
         self._save_cfg()
+
+    def _update_output_enabled(self):
+        """Exclusive/shared is a WASAPI choice; ASIO is always direct."""
+        out = self._dev_by_id(self._outputs, self.cbo_output.currentData())
+        self.chk_excl.setEnabled(out is None or out.api != "ASIO")
 
     def _retranslate(self):
         """Re-apply every translatable string for the current language."""
@@ -515,7 +539,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cbo_source.addItem(f"{d.name}{tag}", d.id)
         self.cbo_output.clear()
         for d in self._outputs:
-            self.cbo_output.addItem(d.name, d.id)
+            tag = "ASIO" if d.api == "ASIO" else "WASAPI"
+            self.cbo_output.addItem(f"{d.name}  [{tag}]", d.id)
         # keep the user's selection across a refresh (signals stay blocked so
         # this does not trigger a save); fall back to the first device
         self._select_by_data(self.cbo_source, prev_src)
@@ -526,6 +551,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cbo_output.setCurrentIndex(0)
         self.cbo_source.blockSignals(False)
         self.cbo_output.blockSignals(False)
+        self._update_output_enabled()
         self._populate_backends()
 
     def _populate_backends(self):
@@ -566,12 +592,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_backend.blockSignals(False)
 
     def _restore_selection(self):
-        self._select_by_data(self.cbo_source, self.cfg.source_id)
-        self._select_by_data(self.cbo_output, self.cfg.output_id)
+        # Resolve both before touching a combo: each selection saves the config.
+        src_id = devs.resolve_id(self._sources, self.cfg.source_id)
+        out_id = devs.resolve_id(self._outputs, self.cfg.output_id)
+        exclusive = self.cfg.exclusive
+        ri = self.cbo_rate.findData(self.cfg.out_rate)
+        if ri >= 0:
+            self.cbo_rate.blockSignals(True)
+            self.cbo_rate.setCurrentIndex(ri)
+            self.cbo_rate.blockSignals(False)
+        self._select_by_data(self.cbo_source, src_id)
+        self._select_by_data(self.cbo_output, out_id)
         i = self.cbo_preset.findText(self.cfg.preset)
         if i >= 0:
             self.cbo_preset.setCurrentIndex(i)
-        self.chk_excl.setChecked(self.cfg.exclusive)
+        self.chk_excl.setChecked(exclusive)
         qi = self.cbo_ai_quality.findData(self.cfg.ai_quality)
         if qi >= 0:
             self.cbo_ai_quality.setCurrentIndex(qi)
@@ -633,26 +668,27 @@ class MainWindow(QtWidgets.QMainWindow):
             self._set_status(t("st.loading_apollo"))
             QtWidgets.QApplication.processEvents()
             return ApolloBackend(in_rate=source.default_samplerate,
-                                 out_rate=self.cfg.out_rate,
+                                 out_rate=self._run_rate,
                                  channels=self.cfg.channels,
                                  profile=self.cbo_apollo.currentData() or "balanced",
                                  variant=self.cbo_apollo_model.currentData() or "original",
                                  blend=min(1.0, self.spin_ai_gain.value()),
-                                 polish=self.chk_polish.isChecked())
+                                 polish=self.chk_polish.isChecked(),
+                                 pace=0.6)
         if self.cbo_backend.currentData() == "ai":
             # Loading the model takes ~15 s; tell the user instead of freezing
             # silently.
             self._set_status(t("st.loading_ai"))
             QtWidgets.QApplication.processEvents()
             return AIBackend(in_rate=source.default_samplerate,
-                             out_rate=self.cfg.out_rate,
+                             out_rate=self._run_rate,
                              channels=self.cfg.channels,
                              quality=self.cbo_ai_quality.currentData() or "standard",
                              mode=mode, hf_cutoff=cutoff,
                              hf_gain=self.spin_ai_gain.value(),
                              polish=self.chk_polish.isChecked())
         return DSPBackend(preset, source.default_samplerate,
-                          self.cfg.out_rate, self.cfg.channels)
+                          self._run_rate, self.cfg.channels)
 
     def _toggle(self):
         if self.engine.is_running():
@@ -673,6 +709,17 @@ class MainWindow(QtWidgets.QMainWindow):
         if _base(source.name) == _base(output.name):
             self._set_status(t("st.same_device"))
             return
+        # Ask the DAC what it really runs at before building the backend: the
+        # whole chain has to produce audio at that rate.
+        self._set_status(t("st.probe"))
+        QtWidgets.QApplication.processEvents()
+        try:
+            self._run_rate = probe_output_rate(
+                output, self.cfg.out_rate, self.cfg.channels,
+                self.chk_excl.isChecked())
+        except Exception as e:
+            self._set_status(t("st.failed", err=e))
+            return
         backend = self._build_backend(source)
         if not backend.is_available():
             self._set_status(backend.unavailable_reason)
@@ -692,7 +739,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ring_seconds = prefill / 1000.0 + 1.5 * lat_s + 1.0
         try:
             self.engine.start(source, output, backend,
-                              out_rate=self.cfg.out_rate,
+                              out_rate=self._run_rate,
                               exclusive=self.chk_excl.isChecked(),
                               channels=self.cfg.channels,
                               proc_block=proc_block,
@@ -795,7 +842,8 @@ class MainWindow(QtWidgets.QMainWindow):
             t("tip.preset_dsp_only") if is_ai else "")
 
     def _on_buffer_changed(self, _i):
-        # Buffer size can only change on (re)start; restart if running.
+        # Buffer size and output rate only change on (re)start.
+        self.cfg.out_rate = self.cbo_rate.currentData() or 96000
         if self.engine.is_running():
             if self.cbo_backend.currentData() == "ai":
                 # Explain the freeze *before* the blocking model reload.
@@ -814,7 +862,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.engine.is_running():
             rate_ok = s.out_rate_actual == s.out_rate_req
             rate = f"{s.out_rate_actual} Hz" + ("" if rate_ok else " " + t("st.rate_req", req=s.out_rate_req))
-            mode = "exclusive" if s.exclusive else "shared"
+            mode = ("ASIO" if s.extra.get("api") == "ASIO"
+                    else "exclusive" if s.exclusive else "shared")
             lat = s.extra.get("out_latency_s")
             lat_txt = f" / out {int(lat * 1000)} ms" if lat else ""
             blat = s.extra.get("backend_latency_ms") or 0.0
@@ -824,13 +873,22 @@ class MainWindow(QtWidgets.QMainWindow):
                     else t("st.running"))
             txt = (f"{head}{s.in_rate} Hz -> {rate} / {mode}{lat_txt}\n"
                    f"{s.source_name}  ->  [{s.backend_name}]  ->  {s.output_name}\n"
-                   f"{t('st.dropouts', under=s.underruns, over=s.overruns)}")
+                   f"{t('st.dropouts', under=s.underruns, over=s.overruns, din=s.drv_in, dout=s.drv_out,
+                               late=s.late, ms=s.cb_max_ms)}")
             be = getattr(self.engine, "_backend", None)
             if (DeLimiterStage is not None and isinstance(be, DeLimiterStage)
                     and be.stats["hops"]):
                 d = be.stats
                 txt += ("\n" + t("st.delim_line", dev=be._dev.upper(), ms=d['ms_per_hop'],
                                    gain=d['gain_mean'], match=d['match_db']))
+            hz = s.extra.get("dac_hz")
+            if s.out_rate_req != self.cfg.out_rate:
+                rate_ok = False
+                txt += "\n" + t("st.clock_locked", req=self.cfg.out_rate,
+                                got=s.out_rate_req)
+            elif hz and abs(hz / s.out_rate_req - 1.0) > 0.03:
+                rate_ok = False
+                txt += "\n" + t("st.clock_moved", hz=hz)
             if s.error:
                 txt += f"\n! {s.error}"
             color = ("#ffb35c" if self.btn_bypass.isChecked()
@@ -841,14 +899,49 @@ class MainWindow(QtWidgets.QMainWindow):
             self.lbl_status.setStyleSheet(self._status_style("#ff9b9b"))
             self.lbl_status.setText(s.error)
 
+    def _show_update(self, version: str, page: str):
+        """Non-blocking notice, so playback and the window keep working."""
+        dlg = QtWidgets.QDialog(self)
+        dlg.setModal(False)
+        dlg.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
+        dlg.setWindowTitle(t("upd.title"))
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(16)
+        lay.addWidget(QtWidgets.QLabel(t("upd.text", new=version, cur=__version__)))
+        row = QtWidgets.QHBoxLayout()
+
+        def open_page():
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(page))
+
+        def skip():
+            self.cfg.skip_version = version
+            self._save_cfg()
+
+        for key, action in (("upd.open", open_page), ("upd.skip", skip),
+                            ("upd.later", None)):
+            b = QtWidgets.QPushButton(t(key))
+            if action:
+                b.clicked.connect(action)
+            b.clicked.connect(dlg.close)
+            row.addWidget(b)
+        lay.addLayout(row)
+        self._update_box = dlg          # keep a reference while it is open
+        dlg.show()
+        if self.isHidden():
+            notify(t("upd.title"), t("upd.text", new=version, cur=__version__))
+
     def _set_status(self, msg):
         self.lbl_status.setStyleSheet(self._status_style("#ffd479"))
         self.lbl_status.setText(msg)
 
     def _save_cfg(self):
+        if self._restoring:
+            return
         self.cfg.source_id = self.cbo_source.currentData() or ""
         self.cfg.output_id = self.cbo_output.currentData() or ""
         self.cfg.preset = self.cbo_preset.currentText()
+        self.cfg.out_rate = self.cbo_rate.currentData() or 96000
         self.cfg.backend = self.cbo_backend.currentData() or "dsp"
         self.cfg.exclusive = self.chk_excl.isChecked()
         self.cfg.buffer_mode = self.cbo_buffer.currentData() or "normal"

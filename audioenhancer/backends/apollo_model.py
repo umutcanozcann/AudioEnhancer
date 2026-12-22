@@ -35,6 +35,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -73,7 +74,7 @@ class ApolloStreamer:
 
     def __init__(self, model_dir: str | None = None, device: str = "cuda",
                  profile: str = "balanced", channels: int = 2,
-                 variant: str = "original"):
+                 variant: str = "original", pace: float = 0.0):
         self._null = open(os.devnull, "w")
         self.model_dir = model_dir or default_model_dir()
         self.variant = variant if variant in VARIANTS else "original"
@@ -128,6 +129,13 @@ class ApolloStreamer:
         self._acc = np.zeros((0, channels), dtype=np.float32)
         self._first = True
 
+        # Live playback: spread each inference over this fraction of the hop.
+        self.pace = float(max(0.0, min(0.8, pace)))
+        self._t0 = None
+        self._slice = 0
+        if self.pace > 0.0:
+            self._install_pacing()
+
         try:
             self._infer(np.zeros((self.win, channels), dtype=np.float32))
         except Exception:
@@ -135,6 +143,50 @@ class ApolloStreamer:
         self.reset()
 
     # ------------------------------------------------------------------ #
+    SLICES = 4                      # batch slices per sub-network
+
+    def _install_pacing(self):
+        """Replace one long GPU burst per hop by many short ones.
+
+        The "best" profile keeps the GPU at 100 % for ~0.65 s every 3.5 s, and
+        users hear crackle from the DAC in step with that. Every sub-network
+        treats its batch entries independently, so running it in slices gives
+        the same result; between slices the worker sleeps to follow an even
+        schedule. A slow GPU simply gets no sleep, so pacing never costs
+        throughput beyond the per-slice synchronisation.
+        """
+        torch = self._torch
+        nets = [m for block in self.model.net
+                for m in (block.band_net, block.seq_net)]
+        self._n_slices = len(nets) * self.SLICES
+
+        def paced(orig):
+            def forward(x):
+                outs = []
+                for part in torch.chunk(x, self.SLICES, dim=0):
+                    y = orig(part)
+                    outs.append(y[0] if isinstance(y, tuple) else y)
+                    is_tuple = isinstance(y, tuple)
+                    self._wait_for_schedule()
+                out = torch.cat(outs, dim=0)
+                return (out, None) if is_tuple else out
+            return forward
+
+        for m in nets:
+            m.forward = paced(m.forward)
+
+    def _wait_for_schedule(self):
+        if self._t0 is None:
+            return
+        if self.device.type == "cuda":
+            self._torch.cuda.synchronize()
+        self._slice += 1
+        due = (self._t0 + self._slice / self._n_slices
+               * self.pace * self.hop / MODEL_RATE)
+        delay = due - time.perf_counter()
+        if delay > 0:
+            time.sleep(delay)
+
     def _infer(self, seg: np.ndarray) -> np.ndarray:
         """seg: [win, ch] -> [win, ch] (model works in [B, ch, T])."""
         torch = self._torch
@@ -154,7 +206,10 @@ class ApolloStreamer:
         emitted = []
         while self._in.shape[0] >= self.win:
             seg = self._in[:self.win]
+            if self.pace > 0.0:
+                self._t0, self._slice = time.perf_counter(), 0
             out = self._infer(seg)
+            self._t0 = None
             centre = out[self.pad:self.pad + self.chunk]      # valid region
 
             w = np.ones((self.chunk, 1), dtype=np.float32)

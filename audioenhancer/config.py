@@ -37,6 +37,8 @@ class Config:
     apollo_variant: str = "finetuned"  # finetuned | original
     ai_polish: bool = True        # gentle air/warmth/width on top of the AI
     delimiter: bool = False       # De-limiter pre-stage (restore squashed dynamics)
+    check_updates: bool = True    # look for a newer release at start-up
+    skip_version: str = ""        # release the user chose not to be told about
     autostart: bool = False      # start processing as soon as the app opens
     start_minimized: bool = False
     language: str = "en"         # "tr" | "en" — UI language (default EN)

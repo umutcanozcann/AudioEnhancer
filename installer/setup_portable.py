@@ -43,10 +43,13 @@ PY_EMBED_URL = (
 )
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
 TORCH_INDEX = "https://download.pytorch.org/whl/cu124"
-TORCH_PKGS = ["torch==2.6.0", "torchaudio==2.6.0"]
+TORCH_PKGS = ["torch==2.6.0", "torchaudio==2.6.0", "torchvision==0.21.0"]
 BASE_PKGS = [
-    "numpy", "scipy", "soxr", "sounddevice", "PyAudioWPatch",
+    "numpy", "scipy", "soxr", "sounddevice>=0.5.6", "PyAudioWPatch",
     "soundfile", "PyQt5", "huggingface_hub",
+    # needed by the model code (FlashSR, Apollo)
+    "safetensors", "librosa", "einops", "matplotlib", "PyYAML", "omegaconf", "tqdm",
+    "transformers<5", "timm",
 ]
 
 FLASHSR_REPO = "laion/FlashSR_One-step_Versatile_Audio_Super-resolution"
@@ -185,11 +188,11 @@ def download_models(pyexe: Path, install: Path) -> None:
             root = z.namelist()[0].split("/")[0]  # Apollo-main/
             # look2hear package
             for name in z.namelist():
-                if name.startswith(f"{root}look2hear/"):
+                if name.startswith(f"{root}/look2hear/"):
                     z.extract(name, install / "_apollo_tmp")
             # a yaml config, if present
             for name in z.namelist():
-                if name.startswith(f"{root}configs/") and name.endswith((".yml", ".yaml")):
+                if name.startswith(f"{root}/configs/") and name.endswith((".yml", ".yaml")):
                     z.extract(name, install / "_apollo_tmp")
         zpath.unlink(missing_ok=True)
         src_l2h = install / "_apollo_tmp" / root / "look2hear"

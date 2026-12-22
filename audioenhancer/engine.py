@@ -15,8 +15,9 @@ Design (matches the advisor's real-time-safety guidance):
   latency behaviour here is fine.
 
 Output is opened WASAPI **exclusive** so the 96 kHz stream is not silently
-resampled by the Windows mixer; the *negotiated* rate is read back from the
-stream and surfaced so the UI can prove 24/96 rather than assert it.
+resampled by the Windows mixer, or through the DAC's ASIO driver, which skips
+the Windows audio stack altogether. The negotiated rate only says what was asked
+for, so the true DAC clock is measured from the callbacks (``dac_hz``).
 """
 
 from __future__ import annotations
@@ -44,6 +45,10 @@ class EngineStats:
     output_peak: float = 0.0
     underruns: int = 0
     overruns: int = 0
+    drv_in: int = 0              # driver reported lost capture data
+    late: int = 0                # output callbacks slower than one buffer
+    cb_max_ms: float = 0.0       # longest output callback
+    drv_out: int = 0             # driver reported a late output buffer
     source_name: str = ""
     output_name: str = ""
     backend_name: str = ""
@@ -81,6 +86,61 @@ def _spectrum(x: np.ndarray, fs: int) -> np.ndarray | None:
         if seg.size:
             out[i] = 10.0 * np.log10(float(seg.mean()) + 1e-12)
     return out
+
+
+_STD_RATES = (44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000)
+
+
+def _open_output(output: Device, rate: int, channels: int, exclusive: bool,
+                 latency: float, callback):
+    """Open a WASAPI or ASIO output stream."""
+    asio = output.api == "ASIO"
+    extra = None if asio else sd.WasapiSettings(exclusive=exclusive)
+    for attempt in (0, 1):
+        try:
+            return sd.OutputStream(
+                device=output.index, channels=channels, samplerate=rate,
+                dtype="float32", blocksize=0, latency=latency,
+                extra_settings=extra, callback=callback)
+        except sd.PortAudioError:
+            # Some ASIO drivers refuse the first open right after a rate change.
+            if not asio or attempt:
+                raise
+            time.sleep(0.5)
+
+
+def probe_output_rate(output: Device, rate: int, channels: int = 2,
+                      exclusive: bool = True, seconds: float = 0.9) -> int:
+    """Rate the DAC really runs at when asked for ``rate``.
+
+    PortAudio reports the rate it asked for, not the one the hardware clock
+    delivers. A DAC/driver that is stuck in the 44.1 kHz family accepts 96 kHz
+    and then plays at 88.2: slow, flat in pitch, with the output ring
+    overflowing. Play silence, time the callbacks, and return the standard rate
+    they match (``rate`` itself when it is right or the result is unclear).
+    """
+    ticks = []
+
+    def cb(outdata, frames, t, status):  # noqa: ARG001
+        outdata[:] = 0
+        ticks.append((time.perf_counter(), frames))
+
+    st = _open_output(output, rate, channels, exclusive, 0.08, cb)
+    try:
+        st.start()
+        time.sleep(seconds + 0.25)
+    finally:
+        st.close()
+    k = [x for x in ticks if x[0] > ticks[0][0] + 0.25] if ticks else []
+    if len(k) < 8:
+        return rate
+    t = np.array([x[0] for x in k])
+    n = np.cumsum([x[1] for x in k])
+    hz = float(np.polyfit(t - t[0], n, 1)[0])
+    if abs(hz / rate - 1.0) < 0.03:
+        return rate
+    best = min(_STD_RATES, key=lambda r: abs(hz / r - 1.0))
+    return best if abs(hz / best - 1.0) < 0.03 else rate
 
 
 class Engine:
@@ -136,6 +196,7 @@ class Engine:
             source_name=source.name, output_name=output.name,
             backend_name=backend.name)
         self.stats.extra["ring_s"] = round(ring_s, 2)
+        self.stats.extra["api"] = "ASIO" if output.api == "ASIO" else "WASAPI"
 
         try:
             self._start_capture(source, in_rate, channels)
@@ -157,6 +218,8 @@ class Engine:
     def _start_capture(self, source: Device, in_rate: int, channels: int):
         if source.backend == "sd":
             def cb(indata, frames, t, status):  # noqa: ARG001
+                if status and status.input_overflow:
+                    self.stats.drv_in += 1
                 x = indata[:, :channels] if indata.shape[1] >= channels else indata
                 self._in_ring.write(np.ascontiguousarray(x, dtype=np.float32))
                 self.stats.input_peak = float(np.max(np.abs(x))) if frames else 0.0
@@ -197,20 +260,40 @@ class Engine:
 
     def _start_output(self, output: Device, out_rate: int, channels: int,
                       exclusive: bool, out_latency: float, prefill_ms: int):
-        extra = sd.WasapiSettings(exclusive=exclusive)
+        self._clk = None
 
-        def out_cb(outdata, frames, t, status):  # noqa: ARG001
+        def out_cb(outdata, frames, t, status):
+            # Drivers do not always report a missed deadline, so time it here.
+            t0 = time.perf_counter()
+            _fill(outdata, frames, t, status)
+            ms = (time.perf_counter() - t0) * 1000.0
+            self.stats.cb_max_ms = max(self.stats.cb_max_ms, ms)
+            if ms > 800.0 * frames / out_rate:
+                self.stats.late += 1
+
+        def _fill(outdata, frames, t, status):  # noqa: ARG001
+            if status and (status.output_underflow or status.output_overflow):
+                self.stats.drv_out += 1
             data, got = self._out_ring.read(frames)
             outdata[:] = data
             if got < frames:
                 self.stats.underruns += 1
+            # True DAC clock, from callback timing (10 s windows).
+            now = time.perf_counter()
+            if self._clk is None:
+                self._clk = [now, 0]
+            else:
+                self._clk[1] += frames
+                el = now - self._clk[0]
+                if el >= 10.0:
+                    self.stats.extra["dac_hz"] = self._clk[1] / el
+                    self.stats.extra["block"] = frames
+                    self._clk = [now, 0]
             if frames:
                 self.stats.output_peak = float(np.max(np.abs(outdata)))
 
-        self._sd_out = sd.OutputStream(
-            device=output.index, channels=channels, samplerate=out_rate,
-            dtype="float32", blocksize=0, latency=out_latency,
-            extra_settings=extra, callback=out_cb)
+        self._sd_out = _open_output(output, out_rate, channels, exclusive,
+                                    out_latency, out_cb)
 
         # Prefill the output ring before the DAC starts pulling, so the first
         # callbacks don't underrun (a common source of startup "skipping").

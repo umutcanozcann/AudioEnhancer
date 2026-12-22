@@ -20,6 +20,7 @@ This file lists every component, its license, and its source.
 | ↳ bundles **nanobind** | — | BSD-3-Clause | github.com/wjakob/nanobind |
 | [sounddevice](https://github.com/mgeier/python-sounddevice) | 0.5.x | MIT | github.com/mgeier/python-sounddevice |
 | ↳ links **PortAudio** | — | MIT-style | portaudio.com |
+| ↳ the ASIO-enabled PortAudio DLL includes the **Steinberg ASIO SDK** | — | GPL-3.0 *or* Steinberg proprietary | steinberg.net/developers |
 | [PyAudioWPatch](https://github.com/liftoff/PyAudioWPatch) | 0.2.x | Apache-2.0 | — |
 | [soundfile](https://github.com/bastibe/python-soundfile) | 0.12+ | BSD-3-Clause | github.com/bastibe/python-soundfile |
 | ↳ links/bundles **libsndfile** | — | **LGPL-2.1** | github.com/libsndfile/libsndfile |
@@ -29,6 +30,15 @@ This file lists every component, its license, and its source.
 | [torchaudio](https://github.com/pytorch/audio) | 2.6.x | BSD-3-Clause | github.com/pytorch/audio |
 | [librosa](https://github.com/librosa/librosa) | 0.10+ / 1.x | ISC | github.com/librosa/librosa |
 | [huggingface_hub](https://github.com/huggingface/huggingface_hub) | 0.20+ | Apache-2.0 | github.com/huggingface/huggingface_hub |
+| [torchvision](https://github.com/pytorch/vision) | 0.21 | BSD-3-Clause | github.com/pytorch/vision |
+| [transformers](https://github.com/huggingface/transformers) | 4.x | Apache-2.0 | github.com/huggingface/transformers |
+| [timm](https://github.com/huggingface/pytorch-image-models) | 1.x | Apache-2.0 | github.com/huggingface/pytorch-image-models |
+| [safetensors](https://github.com/huggingface/safetensors) | 0.x | Apache-2.0 | github.com/huggingface/safetensors |
+| [einops](https://github.com/arogozhnikov/einops) | 0.8.x | MIT | github.com/arogozhnikov/einops |
+| [matplotlib](https://github.com/matplotlib/matplotlib) | 3.x | PSF-style (matplotlib license) | github.com/matplotlib/matplotlib |
+| [PyYAML](https://github.com/yaml/pyyaml) | 6.x | MIT | github.com/yaml/pyyaml |
+| [OmegaConf](https://github.com/omry/omegaconf) | 2.3.x | BSD-3-Clause | github.com/omry/omegaconf |
+| [tqdm](https://github.com/tqdm/tqdm) | 4.x | MPL-2.0 AND MIT | github.com/tqdm/tqdm |
 | [psutil](https://github.com/giampaolo/psutil) | 7.x | BSD-3-Clause | github.com/giampaolo/psutil |
 | [requests](https://github.com/psf/requests) | 2.x | Apache-2.0 | github.com/psf/requests |
 
@@ -60,6 +70,11 @@ This file lists every component, its license, and its source.
   purpose of debugging such modifications, as required by the LGPL.
 - **Apollo (CC BY-SA 4.0):** used as-is (downloaded, not modified or redistributed by this project). If adapted,
   derivatives must be shared under CC BY-SA 4.0.
+- **Steinberg ASIO:** the ASIO SDK is used under its GPL-3.0 option, which is compatible with this project's
+  AGPL-3.0. The DLL comes from the official `sounddevice` wheel; this project does not ship it. *ASIO is a trademark
+  and software of Steinberg Media Technologies GmbH.*
+- **Fine-tuned Apollo weights:** the "fine-tuned" option in the app refers to locally trained weights. They are **not
+  distributed**: they derive from CC BY-SA 4.0 weights and were trained on data whose terms do not allow release here.
 - **FlashSR:** see the caveat above — **no explicit upstream license**. Treated as download-by-user only; this
   project does not redistribute the weights or model code.
 - **Permissive packages** (MIT / BSD / Apache / ISC): attribution retained above; full license texts are available
@@ -67,5 +82,5 @@ This file lists every component, its license, and its source.
 
 ---
 
-*Audit date: 2026-12-15. Versions reflect the environment used to build/verify v1.0.0; licenses are stable across
+*Audit date: 2026-12-22. Versions reflect the environment used to build/verify v1.1.0; licenses are stable across
 minor versions unless noted upstream.*

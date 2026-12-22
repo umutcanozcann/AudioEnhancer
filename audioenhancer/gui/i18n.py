@@ -17,8 +17,8 @@ _S = {
     # ---- window / header ----
     "win.title":        {"tr": "AudioEnhancer - Gerçek Zamanlı Onarım",
                          "en": "AudioEnhancer - Real-time Restore"},
-    "app.subtitle":     {"tr": "Gerçek zamanlı restorasyon · 24-bit / 96 kHz WASAPI exclusive",
-                         "en": "Real-time restoration · 24-bit / 96 kHz WASAPI exclusive"},
+    "app.subtitle":     {"tr": "Gerçek zamanlı restorasyon · 24-bit / 96 kHz · WASAPI exclusive / ASIO",
+                         "en": "Real-time restoration · 24-bit / 96 kHz · WASAPI exclusive / ASIO"},
     "run.stopped":      {"tr": "●  DURDU", "en": "●  STOPPED"},
     "run.running":      {"tr": "●  ÇALIŞIYOR", "en": "●  RUNNING"},
     "run.bypass":       {"tr": "●  BYPASS", "en": "●  BYPASS"},
@@ -50,6 +50,7 @@ _S = {
     "f.source":         {"tr": "Kaynak (capture)", "en": "Source (capture)"},
     "f.output":         {"tr": "Çıkış (DAC)", "en": "Output (DAC)"},
     "f.buffer":         {"tr": "Tampon", "en": "Buffer"},
+    "f.out_rate":       {"tr": "Çıkış frekansı", "en": "Output rate"},
     "f.backend":        {"tr": "Backend", "en": "Backend"},
     "f.preset":         {"tr": "Ön ayar", "en": "Preset"},
     "f.ai_effect":      {"tr": "AI etkisi", "en": "AI effect"},
@@ -122,6 +123,8 @@ _S = {
                    "waveform-distortion issue (SI-SNR 12 dB) is fixed (20 dB). Note: for very high "
                    "quality sources like AAC 256, bypass is better."},
     # ---- buffer items ----
+    "rate.96":          {"tr": "96 kHz", "en": "96 kHz"},
+    "rate.192":         {"tr": "192 kHz", "en": "192 kHz"},
     "buf.low":  {"tr": "Düşük gecikme", "en": "Low latency"},
     "buf.norm": {"tr": "Normal", "en": "Normal"},
     "buf.safe": {"tr": "Güvenli (atlama olursa)", "en": "Safe (if dropouts occur)"},
@@ -132,6 +135,14 @@ _S = {
     "st.loading_apollo":{"tr": "Apollo modeli yükleniyor (~2 s)...", "en": "Loading Apollo model (~2 s)..."},
     "st.loading_ai":    {"tr": "AI modeli (FlashSR) GPU'ya yükleniyor, ilk açılışta ~15 s...",
                          "en": "Loading AI model (FlashSR) onto the GPU, ~15 s on first start..."},
+    "st.probe":         {"tr": "DAC'ın gerçek saati ölçülüyor (~1 s)...",
+                         "en": "Measuring the DAC's real clock (~1 s)..."},
+    "st.clock_locked":  {"tr": "! DAC {req} Hz istendiğinde {got} Hz'te çalışıyor. Ses doğru hızda "
+                         "çalsın diye çıkış {got} Hz'e ayarlandı. DAC'ı kapatıp açın.",
+                         "en": "! The DAC runs at {got} Hz when asked for {req} Hz. Output was set to "
+                         "{got} Hz so the speed stays right. Power-cycle the DAC."},
+    "st.clock_moved":   {"tr": "! DAC saati değişti: {hz:.0f} Hz ölçüldü. Durdurup yeniden başlatın.",
+                         "en": "! The DAC clock changed: measured {hz:.0f} Hz. Stop and start again."},
     "st.pick_device":   {"tr": "Bir kaynak ve bir çıkış cihazı seçin.",
                          "en": "Select a source and an output device."},
     "st.same_device":   {"tr": "Kaynak ve Çıkış aynı cihaz - bu besleme döngüsü yaratır. "
@@ -148,13 +159,19 @@ _S = {
                          "en": "Restarting with new buffer - reloading the AI model, ~15 s..."},
     "st.running":       {"tr": "ÇALIŞIYOR - ", "en": "Running - "},
     "st.bypass_head":   {"tr": "BYPASS (orijinal) - ", "en": "BYPASS (original) - "},
-    "st.dropouts":      {"tr": "düşmeler: under={under} over={over}",
-                         "en": "dropouts: under={under} over={over}"},
+    "st.dropouts":      {"tr": "düşmeler: under={under} over={over} · sürücü giriş={din} çıkış={dout} · geç={late} (en uzun {ms:.1f} ms)",
+                         "en": "dropouts: under={under} over={over} · driver in={din} out={dout} · late={late} (longest {ms:.1f} ms)"},
     "st.delim_line":    {"tr": "De-limiter: {dev} {ms:.0f} ms/743 ms · kazanç ort {gain:.2f} · "
                          "A/B eşitleme {match:+.1f} dB",
                          "en": "De-limiter: {dev} {ms:.0f} ms/743 ms · mean gain {gain:.2f} · "
                          "A/B match {match:+.1f} dB"},
     "st.rate_req":      {"tr": "(istenen {req}!)", "en": "(requested {req}!)"},
+    "upd.title":        {"tr": "Yeni sürüm var", "en": "Update available"},
+    "upd.text":         {"tr": "AudioEnhancer {new} yayınlandı. Sizdeki sürüm: {cur}.",
+                         "en": "AudioEnhancer {new} is available. You have {cur}."},
+    "upd.open":         {"tr": "İndirme sayfasını aç", "en": "Open download page"},
+    "upd.later":        {"tr": "Sonra", "en": "Later"},
+    "upd.skip":         {"tr": "Bu sürümü atla", "en": "Skip this version"},
     "notify.started":   {"tr": "İyileştirme başlatıldı.", "en": "Enhancement started."},
     "tray.running":     {"tr": "Sistem tepsisinde çalışmaya devam ediyor.",
                          "en": "Still running in the tray."},

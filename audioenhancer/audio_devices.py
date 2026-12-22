@@ -6,8 +6,13 @@
 * Loopback capture endpoints come from ``pyaudiowpatch`` (PortAudio's WASAPI
   loopback), since this sounddevice/PortAudio build has no loopback support.
 
-Every device gets a string id ``"<backend>:<index>"`` (e.g. ``"sd:9"``,
-``"paw:12"``) so the two index spaces never collide.
+* ASIO outputs are listed too when the ASIO-enabled PortAudio DLL is loaded
+  (see ``audioenhancer/__init__.py``).
+
+Every device gets a string id ``"<backend>:<host api>|<name>"``. PortAudio
+indices are deliberately not used: they shift when a driver is added and when
+the ASIO DLL is loaded. ``resolve_id`` maps ids saved by older versions
+(``"sd:9"``, ``"paw:12"``) to the new form.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import sounddevice as sd
 
 @dataclass
 class Device:
-    id: str                 # "sd:<i>" or "paw:<i>"
+    id: str                 # "sd:<api>|<name>" or "paw:<api>|<name>"
     name: str
     kind: str               # "output" | "input" | "loopback"
     backend: str            # "sd" | "paw"
@@ -29,6 +34,37 @@ class Device:
     default_samplerate: int
     api: str = ""           # host API name
     is_vbcable: bool = False
+
+
+def _make_ids(devices: List[Device]) -> List[Device]:
+    """Name-based ids; identical names get #2, #3... in enumeration order."""
+    seen: dict = {}
+    for d in devices:
+        base = f"{d.backend}:{d.api}|{d.name}"
+        seen[base] = seen.get(base, 0) + 1
+        d.id = base if seen[base] == 1 else f"{base}#{seen[base]}"
+    return devices
+
+
+def resolve_id(devices: List[Device], saved: str) -> str:
+    """Return the current id for a saved one ("" if the device is gone)."""
+    if any(d.id == saved for d in devices):
+        return saved
+    backend, _, idx = (saved or "").partition(":")
+    if not idx.isdigit():
+        return ""
+    idx = int(idx)
+    if backend == "sd":
+        # Old ids were indices of the DLL without ASIO. ASIO devices sit in the
+        # middle of the list and push everything after them up.
+        asio = [i for i, d in enumerate(sd.query_devices())
+                if sd.query_hostapis(d["hostapi"])["name"] == "ASIO"]
+        if asio and idx >= asio[0]:
+            idx += len(asio)
+    for d in devices:
+        if d.backend == backend and d.index == idx:
+            return d.id
+    return ""
 
 
 def refresh():
@@ -40,13 +76,6 @@ def refresh():
         sd._initialize()
     except Exception:
         pass
-
-
-def _wasapi_index() -> int:
-    for i, a in enumerate(sd.query_hostapis()):
-        if a["name"] == "Windows WASAPI":
-            return i
-    return -1
 
 
 # Host APIs we offer as capture sources. WASAPI first (lowest latency); WDM-KS
@@ -61,18 +90,20 @@ def _looks_like_cable(name: str) -> bool:
 
 
 def list_outputs() -> List[Device]:
-    """WASAPI render endpoints (the DAC etc.)."""
-    wa = _wasapi_index()
+    """WASAPI render endpoints (the DAC etc.), then ASIO drivers if any."""
     apis = sd.query_hostapis()
+    wanted = {i for i, a in enumerate(apis)
+              if a["name"] in ("Windows WASAPI", "ASIO")}
     out = []
     for i, d in enumerate(sd.query_devices()):
-        if d["hostapi"] == wa and d["max_output_channels"] > 0:
+        if d["hostapi"] in wanted and d["max_output_channels"] >= 2:
             out.append(Device(f"sd:{i}", d["name"], "output", "sd", i,
                               d["max_output_channels"],
                               int(d["default_samplerate"]),
                               apis[d["hostapi"]]["name"],
                               _looks_like_cable(d["name"])))
-    return out
+    out.sort(key=lambda x: x.api == "ASIO")     # WASAPI first
+    return _make_ids(out)
 
 
 def list_capture() -> List[Device]:
@@ -88,7 +119,7 @@ def list_capture() -> List[Device]:
                               int(d["default_samplerate"]),
                               apis[d["hostapi"]]["name"],
                               _looks_like_cable(d["name"])))
-    return out
+    return _make_ids(out)
 
 
 def list_loopback() -> List[Device]:
@@ -110,7 +141,7 @@ def list_loopback() -> List[Device]:
         pass
     finally:
         p.terminate()
-    return out
+    return _make_ids(out)
 
 
 def all_sources() -> List[Device]:

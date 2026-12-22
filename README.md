@@ -181,12 +181,25 @@ to your DAC. Different devices ⇒ no feedback.
 
 ---
 
+## 🔌 ASIO output & the real DAC clock
+
+If an ASIO driver is installed, its devices appear in the **Output** list tagged `[ASIO]`. ASIO skips the Windows
+audio stack; sound-wise it is equivalent to WASAPI exclusive (both deliver the samples unchanged). Set
+`AUDIOENHANCER_NO_ASIO=1` to keep ASIO drivers from being loaded.
+
+Before starting, the app plays ~1 s of silence and times the DAC. A DAC that accepts 96 kHz but really runs at
+88.2 kHz would play slow and flat, so the output is then produced at the measured rate and the status box says so.
+
+## 🔔 Update check
+
+At start-up the app asks GitHub and hopetech.tr for the latest version number and shows a notice if a newer one
+exists. No personal data is sent and nothing is downloaded automatically. To turn it off, set `"check_updates": false`
+in `%APPDATA%\AudioEnhancer\config.json`.
+
 ## 🔌 WASAPI exclusive & the output rate
 
-This app's PortAudio build has no ASIO host API, so it can't open a DAC's ASIO driver directly — but it doesn't
-need to. **WASAPI exclusive** also bypasses the Windows mixer and delivers an unresampled 24/96 stream. The app
-reads back the *negotiated* rate and shows it in the status line, so you can confirm you are really getting
-96&nbsp;kHz. (Shared mode is locked to the endpoint mix rate — which is why exclusive is used.)
+You don't need ASIO: **WASAPI exclusive** also bypasses the Windows mixer and delivers an unresampled 24/96 stream.
+The status line shows the rate the stream really runs at, so you can confirm you are getting 96&nbsp;kHz. (Shared mode is locked to the endpoint mix rate — which is why exclusive is used.)
 
 ### Qobuz / ASIO — leave it bit-perfect
 Qobuz streams **lossless** FLAC and, via **ASIO**, sends it bit-perfect straight to your DAC, bypassing the
