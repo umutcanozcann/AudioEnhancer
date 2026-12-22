@@ -53,6 +53,7 @@ BASE_PKGS = [
 ]
 
 FLASHSR_REPO = "laion/FlashSR_One-step_Versatile_Audio_Super-resolution"
+FLASHSR_WEIGHTS = ("student_ldm.pth", "sr_vocoder.pth", "vae.pth")
 APOLLO_REPO = "JusperLee/Apollo"
 DELIM_RAW = "https://raw.githubusercontent.com/jeonchangbin49/De-limiter/main/weight/"
 DELIM_FILES = ["all.pth", "all.json"]
@@ -76,16 +77,29 @@ def log(msg: str) -> None:
     print(f"[setup] {msg}", flush=True)
 
 
+class SetupError(RuntimeError):
+    """A step failed; the message says which one."""
+
+
 def run(cmd: list[str], **kw) -> int:
     log("$ " + " ".join(str(c) for c in cmd))
     return subprocess.call([str(c) for c in cmd], **kw)
+
+
+def must_run(what: str, cmd: list[str]) -> None:
+    """Run a step that the installation cannot do without."""
+    rc = run(cmd)
+    if rc != 0:
+        raise SetupError(f"{what} failed (exit code {rc}); the lines above say why")
 
 
 def download(url: str, dest: Path, chunk=1 << 16) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     log(f"download -> {dest.name}  ({url})")
     req = urllib.request.Request(url, headers={"User-Agent": "AudioEnhancer-Setup"})
-    with urllib.request.urlopen(req) as r, open(dest, "wb") as f:
+    # Write under a temporary name, so a cut-off download is never taken for the file.
+    part = dest.with_name(dest.name + ".part")
+    with urllib.request.urlopen(req) as r, open(part, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
         while True:
@@ -99,48 +113,70 @@ def download(url: str, dest: Path, chunk=1 << 16) -> None:
                 if pct % 10 == 0 and pct != getattr(download, "_last", -10):
                     download._last = pct
                     log(f"  {pct}%  ({done//1_048_576} MB)")
+    if total and done != total:
+        part.unlink(missing_ok=True)
+        raise SetupError(f"download of {dest.name} was cut off ({done} of {total} bytes)")
+    os.replace(part, dest)
 
 
 # ----------------------------------------------------------------------------
 # 1) Python runtime (embeddable) + pip
 # ----------------------------------------------------------------------------
+def enable_packages(pydir: Path) -> None:
+    """Make the embeddable Python see site-packages (pip) and the app folder.
+
+    Its ``._pth`` file ships with the line ``#import site`` commented out. While
+    that file exists, Python also ignores the current directory, so the install
+    folder (``..``) has to be listed for ``-m audioenhancer.app`` to work.
+    """
+    pth = next(pydir.glob("python*._pth"), None)
+    if pth is None:
+        raise SetupError(f"no ._pth file in {pydir}")
+    old = pth.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in old.splitlines()]
+    lines = [ln for ln in lines if ln not in ("import site", "#import site", "# import site", "..")]
+    new = "\n".join(lines + ["..", "import site"]) + "\n"
+    if new != old:
+        pth.write_text(new, encoding="utf-8")
+        log("enabled site-packages and the app folder in ._pth")
+
+
 def provision_python(install: Path) -> Path:
     pydir = install / "python"
     pyexe = pydir / "python.exe"
     if pyexe.exists():
         log("python already provisioned")
-        return pyexe
+    else:
+        zip_path = install / "_python_embed.zip"
+        download(PY_EMBED_URL, zip_path)
+        pydir.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(zip_path) as z:
+            z.extractall(pydir)
+        zip_path.unlink(missing_ok=True)
 
-    zip_path = install / "_python_embed.zip"
-    download(PY_EMBED_URL, zip_path)
-    pydir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path) as z:
-        z.extractall(pydir)
-    zip_path.unlink(missing_ok=True)
-
-    # Enable site-packages so pip works inside embeddable python.
-    pth = pydir / f"python{PY_VERSION[0]}{PY_VERSION[2]}._pth"
-    if pth.exists():
-        text = pth.read_text()
-        if "import site" not in text:
-            text += "\nimport site\n"
-            pth.write_text(text)
-        log("enabled site-packages in ._pth")
-
-    # Bootstrap pip.
-    getpip = install / "_get_pip.py"
-    download(GET_PIP_URL, getpip)
-    run([pyexe, getpip, "--no-warn-script-location"])
-    getpip.unlink(missing_ok=True)
+    # On every run: this also repairs folders made by the 1.0.0 installer.
+    enable_packages(pydir)
+    if run([pyexe, "-s", "-m", "pip", "--version"]) != 0:
+        getpip = install / "_get_pip.py"
+        download(GET_PIP_URL, getpip)
+        must_run("installing pip", [pyexe, "-s", getpip, "--no-warn-script-location"])
+        getpip.unlink(missing_ok=True)
     return pyexe
 
 
 def pip_install(pyexe: Path, pkgs: list[str], index: str | None = None) -> None:
-    cmd = [pyexe, "-m", "pip", "install", "--no-warn-script-location"]
+    # -s: packages in the user's own site-packages must not count as installed
+    cmd = [pyexe, "-s", "-m", "pip", "install", "--no-warn-script-location"]
     if index:
         cmd += ["--index-url", index]
     cmd += pkgs
-    run(cmd)
+    # A multi-GB download can arrive damaged. pip checks its SHA-256 and refuses it;
+    # downloading again is the cure, and the check stays in force every time.
+    for attempt in range(1, 4):
+        if run(cmd) == 0:
+            return
+        log(f"package installation failed (attempt {attempt} of 3)")
+    raise SetupError("installing Python packages failed; the lines above say why")
 
 
 # ----------------------------------------------------------------------------
@@ -152,20 +188,21 @@ def _hf_snapshot(pyexe: Path, repo: str, dest: Path) -> None:
         "from huggingface_hub import snapshot_download;"
         f"snapshot_download({repo!r}, local_dir={str(dest)!r}, max_workers=4)"
     )
-    run([pyexe, "-c", code])
+    must_run(f"downloading {repo}", [pyexe, "-s", "-c", code])
 
 
 def download_models(pyexe: Path, install: Path) -> None:
     models = install / "models"
 
     # FlashSR (HuggingFace)
-    if not (models / "flashsr" / "weights").exists():
+    weights = models / "flashsr" / "weights"
+    if not all((weights / w).is_file() for w in FLASHSR_WEIGHTS):
         log("FlashSR from HuggingFace ...")
         _hf_snapshot(pyexe, FLASHSR_REPO, models / "flashsr")
 
     # De-limiter (GitHub raw)
     delim = models / "delimiter"
-    if not (delim / "all.pth").exists():
+    if not all((delim / fn).is_file() for fn in DELIM_FILES):
         log("De-limiter from GitHub ...")
         delim.mkdir(parents=True, exist_ok=True)
         for fn in DELIM_FILES:
@@ -196,8 +233,9 @@ def download_models(pyexe: Path, install: Path) -> None:
                     z.extract(name, install / "_apollo_tmp")
         zpath.unlink(missing_ok=True)
         src_l2h = install / "_apollo_tmp" / root / "look2hear"
-        if src_l2h.exists():
-            shutil.copytree(src_l2h, apollo / "look2hear", dirs_exist_ok=True)
+        if not src_l2h.exists():
+            raise SetupError("the Apollo download has no look2hear folder")
+        shutil.copytree(src_l2h, apollo / "look2hear", dirs_exist_ok=True)
         # copy the first configs/*.yml as apollo.yaml if app expects it
         cfg_dir = install / "_apollo_tmp" / root / "configs"
         if cfg_dir.exists() and not (apollo / "apollo.yaml").exists():
@@ -265,7 +303,7 @@ def setup_app(install: Path) -> None:
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         log("app code installed")
     else:
-        log(f"WARNING: app source not found at {src}")
+        raise SetupError(f"app source not found at {src}")
 
     # Icon for shortcuts.
     ico = project_icon()
@@ -273,15 +311,14 @@ def setup_app(install: Path) -> None:
         shutil.copy2(ico, install / "app.ico")
 
     # Launcher: console-less GUI via pythonw (embedded python ships pythonw.exe).
-    pyw = install / "python" / "pythonw.exe"
-    if not pyw.exists():
-        pyw = install / "python" / "python.exe"
+    pyw = "pythonw.exe" if (install / "python" / "pythonw.exe").exists() else "python.exe"
     bat = install / "AudioEnhancer.bat"
     bat.write_text(
         '@echo off\r\n'
-        f'cd /d "{install}"\r\n'
-        f'start "" "{pyw}" -m audioenhancer.app\r\n',
-        encoding="utf-8",
+        # %~dp0 = this file's folder; cmd would misread a path with non-ASCII letters
+        'cd /d "%~dp0"\r\n'
+        f'start "" "%~dp0python\\{pyw}" -s -m audioenhancer.app\r\n',
+        encoding="ascii", newline="",
     )
     log("launcher created: AudioEnhancer.bat")
 
@@ -292,6 +329,13 @@ def setup_app(install: Path) -> None:
     if start_dir.exists():
         _make_shortcut(start_dir / "AudioEnhancer.lnk", str(bat), "", str(install), icon_arg)
     log("shortcuts created (Desktop + Start Menu)")
+
+
+def check_install(pyexe: Path) -> None:
+    """Import what the app and the AI engines need, from the finished install."""
+    code = ("import os; os.environ['AUDIOENHANCER_NO_ASIO'] = '1'; import torch, torchaudio, torchvision, transformers, timm, librosa, omegaconf, einops, "
+            "soxr, scipy, soundfile, sounddevice, pyaudiowpatch, PyQt5.QtWidgets, audioenhancer.app, audioenhancer.gui.main_window")
+    must_run("checking the installation", [pyexe, "-s", "-c", code])
 
 
 # ----------------------------------------------------------------------------
@@ -331,10 +375,23 @@ def main() -> int:
 
     download_models(pyexe, install)
     setup_app(install)
+    if not args.skip_torch:
+        check_install(pyexe)
 
     log("DONE. Launch with AudioEnhancer.bat (or a shortcut to it).")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        rc = main()
+    except (SetupError, OSError, zipfile.BadZipFile) as e:
+        log(f"FAILED: {e}")
+        log("Nothing is lost: run the setup again and it continues where it stopped.")
+        rc = 1
+        if sys.stdin and sys.stdin.isatty():
+            try:
+                input("Press Enter to close this window. ")
+            except EOFError:
+                pass
+    raise SystemExit(rc)

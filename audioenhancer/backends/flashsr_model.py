@@ -83,6 +83,8 @@ class FlashSRStreamer:
 
         def _load(*a, **k):
             k.setdefault("weights_only", False)
+            if not torch.cuda.is_available():
+                k.setdefault("map_location", "cpu")   # saved from a GPU
             return _orig(*a, **k)
 
         torch.load = _load
