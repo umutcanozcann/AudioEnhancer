@@ -2,7 +2,7 @@
 
 AudioEnhancer is provided by **HopeTech**. It depends on open-source Python packages and on third-party AI
 models. The AI models are **not bundled or redistributed** by this project — they are downloaded on first run
-from their official public sources and remain under their own terms.
+(Demucs: only when the user agrees to it in the app) from their official public sources and remain under their own terms.
 
 This file lists every component, its license, and its source.
 
@@ -51,6 +51,9 @@ This file lists every component, its license, and its source.
 | **FlashSR** | Audio super-resolution (high-bandwidth restoration) | Code: [jakeoneijk/FlashSR_Inference](https://github.com/jakeoneijk/FlashSR_Inference) · Weights: [jakeoneijk/FlashSR_weights](https://huggingface.co/jakeoneijk/FlashSR_weights) · Redistributed via [laion/FlashSR_One-step…](https://huggingface.co/laion/FlashSR_One-step_Versatile_Audio_Super-resolution) · Paper: [arXiv:2501.10807](https://arxiv.org/abs/2501.10807) (Im & Nam, KAIST, ICASSP 2025) | ⚠️ **No explicit license.** The upstream repo and weights carry **no LICENSE file / license tag**. The LAION *redistribution's* inference script (`enhance.py`) is **Apache-2.0**, but the model weights + original model code (`FlashSR/`, `TorchJaekwon/`) are unlicensed as published. **Confirm terms with the authors before any redistribution.** |
 | **Apollo** | Music restoration (lossy-codec repair) | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) · [HF JusperLee/Apollo](https://huggingface.co/JusperLee/Apollo) | **CC BY-SA 4.0** (attribution + share-alike) |
 | **De-Limiter** | De-limiting / dynamics recovery | [jeonchangbin49/De-limiter](https://github.com/jeonchangbin49/De-limiter) | **MIT** |
+| **Demucs** `htdemucs_ft` — *code* (package `demucs` 4.1.0) | Orchestra mode: splitting the music into instruments | [adefossez/demucs](https://github.com/adefossez/demucs) · [PyPI](https://pypi.org/project/demucs/) | **MIT**, © Meta Platforms, Inc. and affiliates |
+| **Demucs** `htdemucs_ft` — *pretrained weights* | same | `dl.fbaipublicfiles.com/demucs` (Meta) | ⚠️ **Not MIT; no license granted.** The author: "not covered by the MIT license, and are provided only for scientific purposes" ([issue 327](https://github.com/facebookresearch/demucs/issues/327#issuecomment-1134828611)). Trained on [MUSDB18-HQ](https://zenodo.org/records/3338373) (non-commercial) and 800 further songs. **Do not use commercially.** |
+| **julius** 0.2.8 (used by Demucs) | Orchestra mode | [adefossez/julius](https://github.com/adefossez/julius) · [PyPI](https://pypi.org/project/julius/) | **MIT** |
 
 ---
 
@@ -77,10 +80,14 @@ This file lists every component, its license, and its source.
   distributed**: they derive from CC BY-SA 4.0 weights and were trained on data whose terms do not allow release here.
 - **FlashSR:** see the caveat above — **no explicit upstream license**. Treated as download-by-user only; this
   project does not redistribute the weights or model code.
+- **Demucs:** the setup does **not** download it. When Orchestra mode is started for the first time, the app shows the
+  weight terms above and downloads only after the user accepts. Code and weights then come directly from PyPI and Meta's
+  server, are checked against pinned SHA-256 values, and the license files of `demucs` and `julius` are stored next to
+  them. This project neither hosts nor redistributes the weights.
 - **Permissive packages** (MIT / BSD / Apache / ISC): attribution retained above; full license texts are available
   in each upstream repository.
 
 ---
 
-*Audit date: 2026-12-22. Versions reflect the environment used to build/verify v1.1.0; licenses are stable across
+*Audit date: 2026-12-23. Versions reflect the environment used to build/verify v2.0.0; licenses are stable across
 minor versions unless noted upstream.*

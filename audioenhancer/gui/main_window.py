@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .. import __version__, audio_devices as devs, updates
-from ..backends import AIBackend, ApolloBackend, DSPBackend
+from ..backends import AIBackend, ApolloBackend, DSPBackend, OrchestraBackend
+from ..backends import orchestra_install
 from ..backends.apollo_model import is_installed as apollo_installed
 try:  # De-limiter needs the AI stack (torch); absent in the DSP-only build
     from ..backends.delimiter_backend import DeLimiterStage
@@ -54,6 +57,12 @@ AI_MODES = {
     "top10": ("topband", 10000.0),
     "full":  ("full", 15000.0),
 }
+# Treble of the whole-model mode (dsp/tone.py).
+AI_BRIGHT_ITEMS = [
+    ("aib.half", "half"),
+    ("aib.trim16", "trim16"),
+    ("aib.full", "full"),
+]
 APOLLO_PROFILE_ITEMS = [
     ("apl.fast", "fast"),
     ("apl.balanced", "balanced"),
@@ -237,6 +246,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._tt.append((self.cbo_ai_mode, "tip.ai_mode"))
         self.cbo_ai_mode.setToolTip(t("tip.ai_mode"))
 
+        self.cbo_ai_bright = QtWidgets.QComboBox()
+        self._fill_combo(self.cbo_ai_bright, AI_BRIGHT_ITEMS)
+        self._tt.append((self.cbo_ai_bright, "tip.ai_bright"))
+        self.cbo_ai_bright.setToolTip(t("tip.ai_bright"))
+
         self.spin_ai_gain = QtWidgets.QDoubleSpinBox()
         self.spin_ai_gain.setRange(0.0, 2.0)
         self.spin_ai_gain.setSingleStep(0.1)
@@ -326,6 +340,7 @@ class MainWindow(QtWidgets.QMainWindow):
         f, v = card("card.ai")
         field(v, "f.ai_quality", self.cbo_ai_quality)
         field(v, "f.ai_mode", self.cbo_ai_mode)
+        field(v, "f.ai_bright", self.cbo_ai_bright)
         field(v, "f.apollo_profile", self.cbo_apollo)
         field(v, "f.apollo_model", self.cbo_apollo_model)
         right.addWidget(f)
@@ -348,6 +363,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_apollo.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.cbo_apollo_model.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.cbo_ai_mode.currentIndexChanged.connect(self._on_ai_shaping_changed)
+        self.cbo_ai_bright.currentIndexChanged.connect(self._on_ai_shaping_changed)
         self.spin_ai_gain.valueChanged.connect(self._on_ai_shaping_changed)
         self.btn_toggle.clicked.connect(self._toggle)
         self.btn_bypass.toggled.connect(self._on_bypass)
@@ -573,6 +589,19 @@ class MainWindow(QtWidgets.QMainWindow):
         tip = (t("tip.be_ai") if installed else probe.unavailable_reason)
         self.cbo_backend.setItemData(idx, tip, QtCore.Qt.ToolTipRole)
 
+        # Orchestra: Demucs splits the instruments, FlashSR restores each one.
+        orc = OrchestraBackend(in_rate=48000, lazy=True)
+        orc_ok = orc.can_install()
+        oidx = self.cbo_backend.count()
+        # Needs FlashSR; its own files are offered for download on first start.
+        self.cbo_backend.addItem(
+            OrchestraBackend.name if orc_ok else f"{OrchestraBackend.name} "
+            + t("be.on_first_start" if installed else "be.model_missing"), "orchestra")
+        model.item(oidx).setEnabled(installed)
+        self.cbo_backend.setItemData(
+            oidx, t("tip.be_orchestra") if installed else orc.unavailable_reason,
+            QtCore.Qt.ToolTipRole)
+
         # Apollo: music-repair model - tiny, fast, natively stereo.
         ap = ApolloBackend(in_rate=48000, lazy=True)
         ap_ok = ap.can_install()
@@ -617,6 +646,7 @@ class MainWindow(QtWidgets.QMainWindow):
         mi =self.cbo_ai_mode.findData(self.cfg.ai_mode_key)
         if mi >= 0:
             self.cbo_ai_mode.setCurrentIndex(mi)
+        self._select_by_data(self.cbo_ai_bright, self.cfg.ai_brightness)
         self.spin_ai_gain.setValue(self.cfg.ai_gain)
         api = self.cbo_apollo.findData(self.cfg.apollo_profile)
         if api >= 0:
@@ -664,6 +694,15 @@ class MainWindow(QtWidgets.QMainWindow):
         preset =self.presets[self.cbo_preset.currentText()]
         mode, cutoff = AI_MODES.get(self.cbo_ai_mode.currentData() or "top15",
                                     AI_MODES["top15"])
+        if self.cbo_backend.currentData() == "orchestra":
+            self._set_status(t("st.loading_orchestra"))
+            QtWidgets.QApplication.processEvents()
+            return OrchestraBackend(in_rate=source.default_samplerate,
+                                    out_rate=self._run_rate,
+                                    channels=self.cfg.channels,
+                                    blend=min(1.0, self.spin_ai_gain.value()),
+                                    polish=self.chk_polish.isChecked(),
+                                    pace=0.9)
         if self.cbo_backend.currentData() == "apollo":
             self._set_status(t("st.loading_apollo"))
             QtWidgets.QApplication.processEvents()
@@ -686,7 +725,9 @@ class MainWindow(QtWidgets.QMainWindow):
                              quality=self.cbo_ai_quality.currentData() or "standard",
                              mode=mode, hf_cutoff=cutoff,
                              hf_gain=self.spin_ai_gain.value(),
-                             polish=self.chk_polish.isChecked())
+                             polish=self.chk_polish.isChecked(),
+                             brightness=self.cbo_ai_bright.currentData() or "half",
+                             pace=0.6)
         return DSPBackend(preset, source.default_samplerate,
                           self._run_rate, self.cfg.channels)
 
@@ -708,6 +749,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return n.split(" [Loopback]")[0].strip().lower()
         if _base(source.name) == _base(output.name):
             self._set_status(t("st.same_device"))
+            return
+        if (self.cbo_backend.currentData() == "orchestra"
+                and not OrchestraBackend(in_rate=48000, lazy=True).can_install()
+                and not self._install_orchestra()):
             return
         # Ask the DAC what it really runs at before building the backend: the
         # whole chain has to produce audio at that rate.
@@ -758,6 +803,65 @@ class MainWindow(QtWidgets.QMainWindow):
         self._save_cfg()
         notify("AudioEnhancer", t("notify.started"))
 
+    def _install_orchestra(self) -> bool:
+        """Licence notice, then the download the user agreed to."""
+        try:
+            import torch
+            has_gpu = torch.cuda.is_available()
+        except ImportError:
+            has_gpu = False
+        if not has_gpu:
+            self._set_status(t("orc.no_gpu"))
+            return False
+        size = round(orchestra_install.TOTAL_BYTES / 1e6)
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(OrchestraBackend.name)
+        box.setTextFormat(QtCore.Qt.RichText)
+        box.setText(t("orc.notice", mb=size, url=orchestra_install.LICENSE_URL))
+        yes = box.addButton(t("orc.accept"), QtWidgets.QMessageBox.AcceptRole)
+        no = box.addButton(t("orc.cancel"), QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec_()
+        if box.clickedButton() is not yes:
+            self._set_status(t("orc.declined"))
+            return False
+
+        dlg = QtWidgets.QProgressDialog(t("orc.downloading"), t("orc.cancel"),
+                                        0, 1000, self)
+        dlg.setWindowTitle(OrchestraBackend.name)
+        dlg.setWindowModality(QtCore.Qt.ApplicationModal)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setMinimumDuration(0)
+        state = {"permille": 0, "error": None}
+
+        def work():
+            try:
+                orchestra_install.install(
+                    progress=lambda d, n: state.update(permille=d * 1000 // n),
+                    cancelled=dlg_cancelled.is_set)
+            except Exception as e:  # noqa: BLE001
+                state["error"] = e
+
+        dlg_cancelled = threading.Event()
+        dlg.canceled.connect(dlg_cancelled.set)
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        while worker.is_alive():
+            if not dlg_cancelled.is_set():
+                dlg.setValue(state["permille"])
+            QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 50)
+            worker.join(0.03)
+        dlg.close()
+        self._populate_backends()
+        if state["error"] is not None:
+            cancelled = isinstance(state["error"], orchestra_install.Cancelled)
+            self._set_status(t("orc.declined") if cancelled
+                             else t("orc.failed", err=state["error"]))
+            return False
+        return True
+
     def _stop(self):
         self.engine.stop()
         self.btn_toggle.setText(t("btn.start"))
@@ -800,15 +904,22 @@ class MainWindow(QtWidgets.QMainWindow):
         be = getattr(be, "inner", be)        # unwrap the De-limiter stage
         if self.engine.is_running() and isinstance(be, AIBackend):
             be.set_shaping(mode=mode, hf_cutoff=cutoff,
-                           hf_gain=self.spin_ai_gain.value())
+                           hf_gain=self.spin_ai_gain.value(),
+                           brightness=self.cbo_ai_bright.currentData() or "half")
         elif self.engine.is_running() and isinstance(be, ApolloBackend):
             be.set_shaping(blend=min(1.0, self.spin_ai_gain.value()))
+        self._update_bright_enabled()
         self._save_cfg()
+
+    def _update_bright_enabled(self):
+        self.cbo_ai_bright.setEnabled(
+            self.cbo_backend.currentData() == "ai"
+            and self.cbo_ai_mode.currentData() == "full")
 
     def _on_ai_setting_changed(self, *_a):
         # Quality changes the model window/steps -> needs a reload+restart.
         # Model window/steps (FlashSR) or Apollo model/profile -> reload+restart.
-        if self.engine.is_running() and self.cbo_backend.currentData() in ("ai", "apollo"):
+        if self.engine.is_running() and self.cbo_backend.currentData() in ("ai", "apollo", "orchestra"):
             self._set_status(t("st.applying_ai"))
             QtWidgets.QApplication.processEvents()
             self._stop()
@@ -831,13 +942,15 @@ class MainWindow(QtWidgets.QMainWindow):
         is_ap = which == "apollo"
         self.cbo_ai_quality.setEnabled(is_ai)
         self.cbo_ai_mode.setEnabled(is_ai)
+        self._update_bright_enabled()
         self.cbo_apollo.setEnabled(is_ap)
         self.cbo_apollo_model.setEnabled(is_ap)
-        self.spin_ai_gain.setEnabled(is_ai or is_ap)
+        is_mix = is_ap or which == "orchestra"      # AI effect = dry/wet
+        self.spin_ai_gain.setEnabled(is_ai or is_mix)
         self.spin_ai_gain.setToolTip(
-            t("tip.gain_apollo") if is_ap else t("tip.gain_topband"))
-        self.chk_polish.setEnabled(is_ai or is_ap)
-        self.cbo_preset.setEnabled(not (is_ai or is_ap))
+            t("tip.gain_apollo") if is_mix else t("tip.gain_topband"))
+        self.chk_polish.setEnabled(is_ai or is_mix)
+        self.cbo_preset.setEnabled(not (is_ai or is_mix))
         self.cbo_preset.setToolTip(
             t("tip.preset_dsp_only") if is_ai else "")
 
@@ -950,6 +1063,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cfg.delimiter = self.chk_delim.isChecked()
         self.cfg.ai_mode_key = self.cbo_ai_mode.currentData() or "top15"
         self.cfg.ai_gain = self.spin_ai_gain.value()
+        self.cfg.ai_brightness = self.cbo_ai_bright.currentData() or "half"
         self.cfg.apollo_profile = self.cbo_apollo.currentData() or "balanced"
         self.cfg.apollo_variant = self.cbo_apollo_model.currentData() or "original"
         self.cfg.ai_mode, self.cfg.ai_hf_cutoff = AI_MODES.get(

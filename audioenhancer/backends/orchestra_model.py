@@ -1,0 +1,271 @@
+"""Orchestra mode: split the music into instruments, restore each with FlashSR.
+
+    48 kHz stereo window (5.12 s, plus 2.7 s of past audio for the splitter)
+      -> Demucs htdemucs_ft: drums / bass / other / vocals (44.1 kHz stereo)
+      -> FlashSR on the mid AND side of drums, other and vocals, as one batch
+      -> level-match every part to its source -> sum, with the bass untouched
+
+FlashSR is a mono model that hears a full mix as one source. Given single
+instruments it has an easier job, and the side channel gets restored as well.
+In a blind test (22 Dec 2026, three songs from 320k Vorbis, one listener) this
+came 1st, 2nd and 1st; plain full-band FlashSR never reached the first two.
+
+The bass part skips the model: it has practically no treble to restore, and
+its two channels would cost a quarter of the GPU time.
+
+Speed: the vocoder took over half of the time, mostly in its anti-aliased
+activations. ``_FastAct`` is the same arithmetic in half precision (measured
+-57 dB or lower against the original output).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import sys
+
+import numpy as np
+
+from .flashsr_model import MODEL_RATE, FlashSRStreamer, _no_random_init
+from .flashsr_model import is_installed as flashsr_installed
+from .pacing import LeafPacer
+
+WINDOW = 245760                     # 5.12 s, FlashSR's training window
+OVERLAP = 30720                     # 0.64 s crossfade
+HOP = WINDOW - OVERLAP              # 4.48 s
+SEP_RATE = 44100
+SEP_LEN = 343980                    # Demucs' training length, 7.8 s
+CONTEXT = SEP_LEN * 160 // 147 - WINDOW     # past audio given to Demucs only
+# One specialist per source, in the models' source order.
+SOURCES = {"drums": "f7e0c4bc-ba3fe64a", "bass": "d12395a8-e57c48e6",
+           "other": "92cfc3b6-ef3bcb9c", "vocals": "04573f0d-f3cf25b2"}
+RESTORED = ("drums", "other", "vocals")
+SILENCE = 1e-4                      # RMS below this is passed through
+
+
+def default_model_dir() -> str:
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(here, "models", "orchestra")
+
+
+def is_installed(model_dir: str | None = None) -> bool:
+    d = model_dir or default_model_dir()
+    return (flashsr_installed()
+            and os.path.isdir(os.path.join(d, "demucs"))
+            and all(os.path.isfile(os.path.join(d, "weights", f + ".th"))
+                    for f in SOURCES.values()))
+
+
+def _fast_vocoder(torch, vocoder):
+    """FlashSR's vocoder converted in place: half precision, lean activations."""
+    F = torch.nn.functional
+    half = torch.float16
+
+    @torch.jit.script
+    def snake(x, alpha, inv_beta):
+        s = torch.sin(x * alpha)
+        return x + inv_beta * s * s
+
+    class _FastAct(torch.nn.Module):
+        def __init__(self, act1d):
+            super().__init__()
+            a, b = act1d.act.alpha.detach(), act1d.act.beta.detach()
+            if act1d.act.alpha_logscale:
+                a, b = a.exp(), b.exp()
+            up, down = act1d.upsample, act1d.downsample.lowpass
+            self.up = (up.pad, up.pad_left, up.pad_right)
+            self.down = (down.pad_left, down.pad_right)
+            self.register_buffer("alpha", a[None, :, None].to(half))
+            self.register_buffer("inv_beta", (1 / (b + 1e-9))[None, :, None].to(half))
+            self.register_buffer("f_up", (up.filter * up.ratio).to(half))
+            self.register_buffer("f_down", down.filter.to(half))
+
+        def forward(self, x):
+            c = x.shape[1]
+            pad, left, right = self.up
+            x = F.conv_transpose1d(F.pad(x, (pad, pad), mode="replicate"),
+                                   self.f_up.expand(c, -1, -1), stride=2, groups=c)
+            x = snake(x[..., left:-right], self.alpha, self.inv_beta)
+            return F.conv1d(F.pad(x, self.down, mode="replicate"),
+                            self.f_down.expand(c, -1, -1), stride=2, groups=c)
+
+    def replace(module):
+        for name, child in list(module.named_children()):
+            if type(child).__name__ == "Activation1d":
+                setattr(module, name, _FastAct(child))
+            else:
+                replace(child)
+
+    v = vocoder
+    v.remove_weight_norm()
+    replace(v)
+    v = v.to(half).eval()
+    forward = v.forward
+    v.forward = lambda mel, wav: {
+        "pred_hr_audio": forward(mel.to(half), wav.to(half))["pred_hr_audio"].float()}
+    return v
+
+
+class OrchestraStreamer:
+    """Continuous 48 kHz stereo restoration, instrument by instrument."""
+
+    model_rate = MODEL_RATE
+
+    def __init__(self, model_dir: str | None = None, device: str = "cuda",
+                 num_steps: int = 8, pace: float = 0.0):
+        self.model_dir = model_dir or default_model_dir()
+        if not is_installed(self.model_dir):
+            raise FileNotFoundError(f"Orchestra not installed under {self.model_dir}")
+        import torch
+        if not torch.cuda.is_available():
+            raise RuntimeError("needs an NVIDIA GPU")
+        self._torch = torch
+        self.device = torch.device(device)
+        self.lookahead_ms = 1000.0 * WINDOW / MODEL_RATE
+        self.pace = float(max(0.0, min(0.95, pace)))
+        self._null = open(os.devnull, "w")
+        self._flash = FlashSRStreamer(device=device, window=WINDOW,
+                                      num_steps=num_steps, warmup=False)
+        # Autotuning cost ~30 s at load here and gained nothing in speed.
+        torch.backends.cudnn.benchmark = False
+        self.num_steps = self._flash.num_steps
+        net = self._flash.model
+        with self._quiet():
+            net.sr_vocoder = _fast_vocoder(torch, net.sr_vocoder)
+        for name in ("encode_to_z", "z_to_mel"):
+            setattr(net.vae, name, self._autocast(getattr(net.vae, name)))
+        self._split = self._load_demucs()
+
+        t = np.linspace(0.0, np.pi / 2, OVERLAP, dtype=np.float32)[:, None]
+        self._fade_in, self._fade_out = np.sin(t) ** 2, np.cos(t) ** 2
+        self._pacer = None
+        noise = np.random.default_rng(0).normal(
+            0, 0.05, (CONTEXT + WINDOW, 2)).astype(np.float32)
+        self.reset()
+        self._restore(noise)
+        if self.pace > 0.0:
+            self._pacer = LeafPacer(torch, net, net.vae.autoencoder, *self._split)
+            self._pacer.measure(lambda: self._restore(noise))
+        self.reset()
+
+    # ------------------------------------------------------------------ #
+    @contextlib.contextmanager
+    def _quiet(self):
+        """Library output must never reach a possibly-blocking stream."""
+        with contextlib.redirect_stdout(self._null), \
+                contextlib.redirect_stderr(self._null):
+            yield
+
+    def _autocast(self, fn):
+        torch = self._torch
+
+        def wrapped(*a, **k):
+            with torch.autocast("cuda", torch.float16):
+                r = fn(*a, **k)
+            if isinstance(r, dict):
+                return {n: v.float() if torch.is_tensor(v) else v
+                        for n, v in r.items()}
+            return r.float()
+        return wrapped
+
+    def _load_demucs(self):
+        if self.model_dir not in sys.path:
+            sys.path.append(self.model_dir)
+        torch, nets = self._torch, []
+        for i, (name, file) in enumerate(SOURCES.items()):
+            # Meta's own checkpoints are pickles that name the model class.
+            ck = torch.load(os.path.join(self.model_dir, "weights", file + ".th"),
+                            map_location="cpu", weights_only=False)
+            with _no_random_init(torch):
+                net = ck["klass"](*ck["args"], **ck["kwargs"])
+            net.load_state_dict({k: v.float() if v.is_floating_point() else v
+                                 for k, v in ck["state"].items()})
+            if net.sources[i] != name:
+                raise RuntimeError("unexpected Demucs source order")
+            nets.append(net.to(self.device).eval())
+        return nets
+
+    def _separate(self, x: np.ndarray) -> dict:
+        """[CONTEXT + WINDOW, 2] @48k -> {source: [WINDOW, 2]}; sums to the input."""
+        import soxr
+        torch = self._torch
+        y = soxr.resample(x, MODEL_RATE, SEP_RATE)[:SEP_LEN]
+        y = np.pad(y, ((SEP_LEN - len(y), 0), (0, 0)))
+        t = torch.from_numpy(np.ascontiguousarray(y.T, dtype=np.float32)).to(self.device)
+        mono = t.mean(0)
+        mean, std = mono.mean(), mono.std() + 1e-8
+        q = ((t - mean) / std)[None]
+        out = {}
+        for i, name in enumerate(SOURCES):
+            if name == "other":
+                continue                # the remainder below, so nothing is lost
+            stem = self._split[i](q)[0, i]
+            z = soxr.resample((stem * std).float().cpu().numpy().T, SEP_RATE, MODEL_RATE)
+            out[name] = np.pad(z, ((max(0, len(x) - len(z)), 0), (0, 0)))[-WINDOW:]
+        out["other"] = x[-WINDOW:] - sum(out[n] for n in SOURCES if n != "other")
+        return out
+
+    def _restore(self, x: np.ndarray) -> np.ndarray:
+        torch = self._torch
+        with self._quiet(), torch.inference_mode():
+            parts = self._separate(x)
+            ms = []
+            for name in RESTORED:
+                p = parts[name]
+                ms += [0.5 * (p[:, 0] + p[:, 1]), 0.5 * (p[:, 0] - p[:, 1])]
+            src = np.stack(ms).astype(np.float32)
+            t = torch.from_numpy(src).to(self.device)
+            out = self._flash.model(t, num_steps=self.num_steps, lowpass_input=False)
+            out = out[:, :WINDOW].float().cpu().numpy()
+        # The model is generative and its level drifts: match every channel to
+        # its source, smoothed over windows. Near-silent parts pass untouched.
+        r_src = np.sqrt(np.mean(src ** 2, axis=1))
+        g = r_src / (np.sqrt(np.mean(out ** 2, axis=1)) + 1e-9)
+        for i in range(len(src)):
+            if r_src[i] < SILENCE or not np.isfinite(out[i]).all():
+                out[i] = src[i]
+                continue
+            self._gain[i] = (g[i] if self._gain[i] is None
+                             else 0.85 * self._gain[i] + 0.15 * g[i])
+            out[i] *= self._gain[i]
+        mid, side = out[0::2].sum(0), out[1::2].sum(0)
+        return (np.stack([mid + side, mid - side], axis=1)
+                + parts["bass"]).astype(np.float32)
+
+    # ------------------------------------------------------------------ #
+    def infer(self, x: np.ndarray) -> np.ndarray:
+        """Feed [n, 2] @48 kHz; return finalised [m, 2] (m may be 0)."""
+        if x.size:
+            self._in = np.concatenate((self._in, np.asarray(x, dtype=np.float32)))
+        emitted = []
+        while self._in.shape[0] >= CONTEXT + WINDOW:
+            seg = self._in[:CONTEXT + WINDOW]
+            if self._pacer is not None:
+                y = self._pacer.run(lambda: self._restore(seg),
+                                    self.pace * HOP / MODEL_RATE)
+            else:
+                y = self._restore(seg)
+            if not self._first:
+                y[:OVERLAP] = y[:OVERLAP] * self._fade_in + self._tail
+            self._tail = y[HOP:] * self._fade_out
+            emitted.append(y[:HOP])
+            self._in = self._in[HOP:]
+            self._first = False
+        if not emitted:
+            return np.zeros((0, 2), dtype=np.float32)
+        return np.concatenate(emitted)
+
+    def reset(self):
+        self._in = np.zeros((CONTEXT, 2), dtype=np.float32)
+        self._tail = np.zeros((OVERLAP, 2), dtype=np.float32)
+        self._gain = [None] * (2 * len(RESTORED))
+        self._first = True
+
+    def close(self):
+        self._split = []
+        self._pacer = None
+        try:
+            self._flash.close()
+            self._null.close()
+        except Exception:
+            pass

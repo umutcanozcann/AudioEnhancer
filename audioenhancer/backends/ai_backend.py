@@ -36,6 +36,8 @@ from ..dsp.biquad import SOSFilter, highpass
 from ..dsp.limiter import Limiter
 from ..dsp.resample import StreamingResampler
 from ..dsp.stereo import StereoImager
+from ..dsp.tone import DELAY as TONE_DELAY
+from ..dsp.tone import BrightnessFilter
 from .base import EnhancerBackend
 from .flashsr_model import MIN_WINDOW, MODEL_RATE, default_model_dir, is_installed
 
@@ -65,7 +67,8 @@ class AIBackend(EnhancerBackend):
                  model_dir: str | None = None, device: str = "cuda",
                  quality: str = "standard", hf_cutoff: float = 15000.0,
                  hf_gain: float = 1.0, mode: str = "topband",
-                 polish: bool = True, lazy: bool = False):
+                 polish: bool = True, lazy: bool = False,
+                 brightness: str = "half", pace: float = 0.0):
         self.out_rate = out_rate
         self.in_rate = in_rate
         self.channels = channels
@@ -73,6 +76,11 @@ class AIBackend(EnhancerBackend):
         self.mode = mode if mode in ("topband", "full") else "topband"
         self.hf_cutoff = float(hf_cutoff)
         self._lvl = None          # smoothed level-match gain for "full" mode
+        # Treble correction of the whole-model mode; "topband" is not touched.
+        self._tone = BrightnessFilter(
+            brightness if self.mode == "full" else "full")
+        self.brightness = brightness
+        self.pace = float(pace)
         self.quality = quality if quality in AI_QUALITY else "standard"
         self._window, self._num_steps = AI_QUALITY[self.quality]
         self.model_dir = model_dir or default_model_dir()
@@ -97,8 +105,9 @@ class AIBackend(EnhancerBackend):
         else:
             self._polish_eq = None
             self._imager = None
-        self._mid_buf = np.zeros(0, dtype=np.float32)
-        self._side_buf = np.zeros(0, dtype=np.float32)
+        # The tone filter is TONE_DELAY late, so the originals are held back too.
+        self._mid_buf = np.zeros(TONE_DELAY, dtype=np.float32)
+        self._side_buf = np.zeros(TONE_DELAY, dtype=np.float32)
 
         if not is_installed(self.model_dir):
             self._reason = (
@@ -117,7 +126,8 @@ class AIBackend(EnhancerBackend):
             from .flashsr_model import FlashSRStreamer
             self._model = FlashSRStreamer(self.model_dir, device=device,
                                           window=self._window,
-                                          num_steps=self._num_steps)
+                                          num_steps=self._num_steps,
+                                          pace=self.pace)
             self._reason = ""
         except Exception as e:
             self._model = None
@@ -130,7 +140,8 @@ class AIBackend(EnhancerBackend):
 
     def set_shaping(self, mode: str | None = None,
                     hf_cutoff: float | None = None,
-                    hf_gain: float | None = None) -> None:
+                    hf_gain: float | None = None,
+                    brightness: str | None = None) -> None:
         """Change how much of the model's output is used. These are wrapper-side
         settings, so they apply live - no model reload."""
         if hf_gain is not None:
@@ -139,6 +150,9 @@ class AIBackend(EnhancerBackend):
             if mode != self.mode:
                 self._lvl = None
             self.mode = mode
+        if brightness is not None:
+            self.brightness = brightness
+        self._tone.set_mode(self.brightness if self.mode == "full" else "full")
         if hf_cutoff is not None and abs(hf_cutoff - self.hf_cutoff) > 1.0:
             self.hf_cutoff = float(hf_cutoff)
             self._hp = self._make_hp(self.hf_cutoff)
@@ -183,6 +197,7 @@ class AIBackend(EnhancerBackend):
         n = enhanced.shape[0]
         if n == 0:
             return empty
+        enhanced = self._tone.process(enhanced)
 
         orig_mid = self._mid_buf[:n]
         orig_side = self._side_buf[:n]

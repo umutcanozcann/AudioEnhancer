@@ -50,6 +50,24 @@ def is_installed(model_dir: str | None = None) -> bool:
                ("student_ldm.pth", "sr_vocoder.pth", "vae.pth"))
 
 
+@contextlib.contextmanager
+def _no_random_init(torch):
+    """Skip the random initialisation of new layers. All of their weights are
+    overwritten by the checkpoints (strict loading); drawing them first took
+    about half of the load time."""
+    init = torch.nn.init
+    names = ("kaiming_uniform_", "kaiming_normal_", "xavier_uniform_",
+             "xavier_normal_", "uniform_", "normal_", "trunc_normal_")
+    saved = {n: getattr(init, n) for n in names}
+    try:
+        for n in names:
+            setattr(init, n, lambda tensor, *a, **k: tensor)
+        yield
+    finally:
+        for n, f in saved.items():
+            setattr(init, n, f)
+
+
 class FlashSRStreamer:
     """Continuous 48 kHz mono super-resolution via overlap-add windowing."""
 
@@ -57,7 +75,8 @@ class FlashSRStreamer:
 
     def __init__(self, model_dir: str | None = None, device: str = "cuda",
                  window: int = MIN_WINDOW, overlap: int | None = None,
-                 num_steps: int = 1):
+                 num_steps: int = 1, pace: float = 0.0,
+                 warmup: bool = True):
         self._null = open(os.devnull, "w")
         self.model_dir = model_dir or default_model_dir()
         if not is_installed(self.model_dir):
@@ -93,7 +112,8 @@ class FlashSRStreamer:
             os.chdir(self.model_dir)   # repo resolves some paths relatively
             try:
                 with contextlib.redirect_stdout(self._null), \
-                        contextlib.redirect_stderr(self._null):
+                        contextlib.redirect_stderr(self._null), \
+                        _no_random_init(torch):
                     from FlashSR.FlashSR import FlashSR
                     w = os.path.join(self.model_dir, "weights")
                     self.device = torch.device(
@@ -125,9 +145,18 @@ class FlashSRStreamer:
         # Warm up now, while the caller is still showing "loading". The first
         # inference pays cuDNN autotuning + lazy CUDA init; without this the
         # cost lands on the first seconds of playback and causes dropouts.
+        # Live playback: spread each inference over this fraction of the hop.
+        self.pace = float(max(0.0, min(0.8, pace)))
+        self._pacer = None
         try:
-            self._infer(np.zeros(self.window, dtype=np.float32))
-            self._infer(np.zeros(self.window, dtype=np.float32))
+            for _ in range(2 if warmup else 0):
+                self._infer(np.zeros(self.window, dtype=np.float32))
+            if self.pace > 0.0 and self.device.type == "cuda":
+                from .pacing import LeafPacer
+                pacer = LeafPacer(torch, self.model, self.model.vae.autoencoder)
+                pacer.measure(lambda: self._infer(
+                    np.zeros(self.window, dtype=np.float32)))
+                self._pacer = pacer
         except Exception:
             pass
         self.reset()
@@ -153,7 +182,11 @@ class FlashSRStreamer:
         emitted = []
         while self._in.shape[0] >= self.window:
             seg = self._in[:self.window]
-            enh = self._infer(seg)
+            if self._pacer is not None:
+                enh = self._pacer.run(lambda: self._infer(seg),
+                                      self.pace * self.hop / MODEL_RATE)
+            else:
+                enh = self._infer(seg)
             if enh.shape[0] < self.window:
                 enh = np.pad(enh, (0, self.window - enh.shape[0]))
             w = np.ones(self.window, dtype=np.float32)

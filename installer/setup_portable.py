@@ -46,7 +46,8 @@ TORCH_INDEX = "https://download.pytorch.org/whl/cu124"
 TORCH_PKGS = ["torch==2.6.0", "torchaudio==2.6.0", "torchvision==0.21.0"]
 BASE_PKGS = [
     "numpy", "scipy", "soxr", "sounddevice>=0.5.6", "PyAudioWPatch",
-    "soundfile", "PyQt5", "huggingface_hub",
+    # PyQt5 5.15.12 crashes as soon as QApplication is created (seen 2026-12-23).
+    "soundfile", "PyQt5==5.15.11", "PyQt5-Qt5==5.15.2", "huggingface_hub",
     # needed by the model code (FlashSR, Apollo)
     "safetensors", "librosa", "einops", "matplotlib", "PyYAML", "omegaconf", "tqdm",
     "transformers<5", "timm",
@@ -334,7 +335,8 @@ def setup_app(install: Path) -> None:
 def check_install(pyexe: Path) -> None:
     """Import what the app and the AI engines need, from the finished install."""
     code = ("import os; os.environ['AUDIOENHANCER_NO_ASIO'] = '1'; import torch, torchaudio, torchvision, transformers, timm, librosa, omegaconf, einops, "
-            "soxr, scipy, soundfile, sounddevice, pyaudiowpatch, PyQt5.QtWidgets, audioenhancer.app, audioenhancer.gui.main_window")
+            "soxr, scipy, soundfile, sounddevice, pyaudiowpatch, PyQt5.QtWidgets, audioenhancer.app, audioenhancer.gui.main_window; "
+            "PyQt5.QtWidgets.QApplication(['check'])")
     must_run("checking the installation", [pyexe, "-s", "-c", code])
 
 

@@ -33,6 +33,7 @@ class Config:
     ai_mode: str = "topband"      # topband | full
     ai_hf_cutoff: float = 15000.0
     ai_gain: float = 1.0
+    ai_brightness: str = "half"   # half | trim16 | full (FULL AI mode only)
     apollo_profile: str = "balanced"   # fast | balanced | best
     apollo_variant: str = "finetuned"  # finetuned | original
     ai_polish: bool = True        # gentle air/warmth/width on top of the AI

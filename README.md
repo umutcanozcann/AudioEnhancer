@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white)](https://hopetech.tr/software/audio-enhancer/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#-installation)
 [![GUI](https://img.shields.io/badge/GUI-PyQt5-41CD52?logo=qt&logoColor=white)](#-usage)
-[![AI](https://img.shields.io/badge/AI-FlashSR%20·%20Apollo%20·%20De--Limiter-8A2BE2)](#-restoration-engines)
+[![AI](https://img.shields.io/badge/AI-Orchestra%20·%20FlashSR%20·%20Apollo%20·%20De--Limiter-8A2BE2)](#-restoration-engines)
 [![Output](https://img.shields.io/badge/output-ASIO%20·%20WASAPI%20exclusive-FF8C00)](#-asio-output--the-real-dac-clock)
 [![Website](https://img.shields.io/badge/web-hopetech.tr-4da3ff)](https://hopetech.tr/software/audio-enhancer/)
 
@@ -41,7 +41,8 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 
 ## 🚀 Highlights
 
-- **Three restoration engines** — psychoacoustic **DSP**, neural **FlashSR** super-resolution, and **Apollo** music restoration — plus an optional **De-Limiter** stage.
+- **Orchestra mode (new in 2.0):** splits the music into instruments and restores drums, vocals and the rest separately, in stereo — live.
+- **Four restoration engines** — psychoacoustic **DSP**, neural **FlashSR** super-resolution, **Orchestra** (Demucs + FlashSR) and **Apollo** music restoration — plus an optional **De-Limiter** stage.
 - **ASIO output:** play straight to your DAC through its own ASIO driver, or use WASAPI **exclusive**. Both bypass the Windows mixer.
 - **True 96&nbsp;kHz or 192&nbsp;kHz output** via high-quality SRC (`soxr`), with the DAC's real clock measured before start.
 - **Real-time & low-latency** — driver callbacks only move memory; all DSP runs on a worker thread.
@@ -81,12 +82,33 @@ makes real-time operation possible.
 Measured reconstruction on band-limited music: energy in 16–23&nbsp;kHz rises from **3.9e-09 (nothing) to 8.7e-03** —
 the model truly fills in the removed octave. Full details in [docs/AI_BACKEND.md](docs/AI_BACKEND.md).
 
-### 3 · Apollo (music restoration)
+**Brightness (FULL AI mode):** FlashSR makes the treble louder than the lossless recording. *Balanced* (default) halves
+the excess, *Bright* trims only above 16&nbsp;kHz, *Brightest* leaves the model's output as it is.
+
+### 3 · AI Orchestra (Demucs + FlashSR) — *new in 2.0*
+FlashSR hears a full mix as one mono source. Orchestra mode gives it single instruments instead:
+
+```
+stereo ─▶ Demucs htdemucs_ft ─┬─ drums  (mid + side) ─▶ FlashSR ─┐
+                              ├─ vocals (mid + side) ─▶ FlashSR ─┼─▶ level match ─▶ sum ─▶ DAC
+                              ├─ other  (mid + side) ─▶ FlashSR ─┤
+                              └─ bass ───────── untouched ───────┘
+```
+
+- **Needs a strong NVIDIA GPU:** about **1.5× real time** and 8–9&nbsp;GB VRAM on an RTX 3090, the only card it was
+  measured on. Loading takes about 20&nbsp;s, and the music starts roughly 10–15&nbsp;s after that. For music only, not for video.
+- In a small blind test (three songs from 320&nbsp;kbps Vorbis, one listener) it came first twice and second once.
+- **Its files are not part of the installation.** On first start the app shows the license terms and, if you accept,
+  downloads ~337&nbsp;MB from PyPI and Meta's server. The Demucs **code** is MIT; the **weights** are provided by their
+  author *only for scientific purposes* — **do not use them commercially**
+  (see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)).
+
+### 4 · Apollo (music restoration)
 A music-restoration backend with selectable **profiles** and **variants** (the **Apollo** combo). It targets
 artifacts from low-bitrate lossy codecs. Weights and code come from the official public repositories
 (see [Model credits](#-model-credits--licenses)); if the model is not installed, the option is unavailable.
 
-### 4 · De-Limiter *(optional stage)*
+### 5 · De-Limiter *(optional stage)*
 Detects and reduces **over-limiting** ("brickwalling"), recovering dynamics in over-compressed masters.
 It needs the AI stack (torch), so it is only available when the AI components are installed — otherwise it is
 silently skipped.
@@ -126,7 +148,7 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 Download the small bootstrap installer from the project page and run it:
 
 > 🔗 **https://hopetech.tr/software/audio-enhancer/**
-> `AudioEnhancer_Setup_1.1.0.exe` — **~8.4&nbsp;MB**
+> `AudioEnhancer_Setup_2.0.0.exe` — **~8.4&nbsp;MB**
 
 The installer is a tiny bootstrap. On first run it **downloads everything it needs from the official public
 sources** — the embedded Python runtime (python.org), PyTorch + torchaudio (CUDA build, PyTorch index), and the
@@ -151,6 +173,7 @@ weights:
 
 ```bash
 python tools/download_model.py         # ~3.1 GB → models/flashsr
+python tools/download_orchestra.py     # optional, ~337 MB → models/orchestra (shows the weight terms first)
 ```
 
 Once the weights exist, the AI rows become selectable. **Without them the app still runs** on the DSP backend.
@@ -287,12 +310,13 @@ audioenhancer/
   ringbuffer.py       # lock-free audio ring buffers
   audio_devices.py    # device enumeration / loopback
   dsp/                # exciter, compressor, limiter, stereo, SRC
-  backends/           # dsp_backend, ai_backend (FlashSR), apollo_backend, delimiter_backend
+  backends/           # dsp_backend, ai_backend (FlashSR), orchestra_backend, apollo_backend, delimiter_backend
   gui/                # main_window, theme (dark hi-fi QSS), i18n, meters, spectrum
 installer/
   setup_portable.py   # the bootstrap installer source (downloads runtime + models)
 tools/
   download_model.py   # fetch FlashSR weights (~3.1 GB)
+  download_orchestra.py  # fetch the Orchestra files (Demucs) after accepting their terms
   offline_process.py  # batch/offline processing + DSP self-test
 docs/
   AI_BACKEND.md       # FlashSR deep-dive (latency, quality, design decisions)
@@ -311,7 +335,7 @@ AudioEnhancer is licensed under the **GNU Affero General Public License v3.0 onl
 ## 🧾 Third-party licenses & model credits
 
 AudioEnhancer itself is provided by **HopeTech**. It depends on open-source Python packages and on third-party AI
-models. The models are **not bundled** — they are downloaded on first run from their official public sources and
+models. The models are **not bundled** — they are downloaded from their official public sources and
 remain under their own licenses. The full component-by-component list is in
 **[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)**.
 
@@ -320,6 +344,7 @@ remain under their own licenses. The full component-by-component list is in
 | **FlashSR** (audio super-resolution) | [jakeoneijk/FlashSR_Inference](https://github.com/jakeoneijk/FlashSR_Inference) + [weights](https://huggingface.co/jakeoneijk/FlashSR_weights) · [paper](https://arxiv.org/abs/2501.10807) (KAIST) | ⚠️ **No explicit upstream license** (LAION redistribution's inference script is Apache-2.0) — verify with the authors |
 | **Apollo** (music restoration) | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) | **CC BY-SA 4.0** |
 | **De-Limiter** | [jeonchangbin49/De-limiter](https://github.com/jeonchangbin49/De-limiter) | **MIT** |
+| **Demucs** (Orchestra mode; downloaded only after you accept) | [adefossez/demucs](https://github.com/adefossez/demucs) | Code **MIT** · ⚠️ weights **not MIT**, "only for scientific purposes", no commercial use |
 | **PyTorch / torchaudio** | [pytorch](https://github.com/pytorch/pytorch) (CUDA build) | BSD-3-Clause |
 | **PyQt5 / Qt** (GUI) | [Riverbank](https://www.riverbankcomputing.com/software/pyqt/) | GPL-3.0 / LGPL-3.0 (source is public) |
 | **NumPy · SciPy · psutil** | upstream | BSD-3-Clause |
@@ -347,7 +372,8 @@ kaynaklar (YouTube, düşük bitrate MP3, tarayıcı sesi) tarafından yok edile
 (FlashSR / Apollo) ya da psikoakustik DSP ile yeniden kurar; ardından DAC'inize **ASIO** ya da
 WASAPI **exclusive** üzerinden **24-bit / 96&nbsp;kHz** (isterseniz 192&nbsp;kHz) çıkış verir.
 
-- **Üç motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
+- **Orkestra modu (2.0 ile yeni):** müziği enstrümanlara ayırır; davul, vokal ve diğerlerini ayrı ayrı, stereo onarır. Güçlü bir NVIDIA kart ister (RTX 3090'da ~1,5x gerçek zaman, 8–9&nbsp;GB VRAM). Dosyaları ilk başlatmada, lisans koşullarını kabul ederseniz indirilir; Demucs ağırlıkları yalnız bilimsel amaçla sunulur, ticari kullanmayın.
+- **Dört motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Orkestra (Demucs + FlashSR), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
 - **ASIO çıkışı:** DAC'inizin kendi ASIO sürücüsüyle doğrudan çalar; ASIO sürücüsü yoksa WASAPI exclusive kullanılır. İkisi de Windows karıştırıcısını atlar.
 - **Arayüz:** koyu "hi-fi" tema, **Türkçe/İngilizce** (anında geçiş), sistem tepsisinde çalışır, ayarlar kalıcı.
 - **Kurulum:** ~8.4&nbsp;MB'lık küçük kurulumcu, ilk çalıştırmada Python + PyTorch (CUDA) + modelleri **resmî public kaynaklardan** indirir; admin gerektirmez.

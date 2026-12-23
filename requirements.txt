@@ -7,7 +7,7 @@ PyAudioWPatch>=0.2.12.6  # WASAPI loopback capture (not in stock PortAudio build
 soundfile>=0.12     # offline file I/O (reads MP3/FLAC/WAV)
 
 # GUI
-PyQt5>=5.15
+PyQt5>=5.15,!=5.15.12  # 5.15.12 crashes at start-up
 
 # AI backend (FlashSR super-resolution) - optional but recommended
 torch>=2.1          # CUDA build; RTX 3090 verified with 2.6.0+cu124

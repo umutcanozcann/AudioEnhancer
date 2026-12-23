@@ -56,6 +56,7 @@ _S = {
     "f.ai_effect":      {"tr": "AI etkisi", "en": "AI effect"},
     "f.ai_quality":     {"tr": "AI kalite", "en": "AI quality"},
     "f.ai_mode":        {"tr": "AI modu", "en": "AI mode"},
+    "f.ai_bright":      {"tr": "Parlaklık", "en": "Brightness"},
     "f.apollo_profile": {"tr": "Apollo profili", "en": "Apollo profile"},
     "f.apollo_model":   {"tr": "Apollo modeli", "en": "Apollo model"},
 
@@ -95,6 +96,16 @@ _S = {
     "aim.top12": {"tr": "Geniş · 12 kHz üstü",              "en": "Wide · above 12 kHz"},
     "aim.top10": {"tr": "Güçlü · 10 kHz üstü",              "en": "Strong · above 10 kHz"},
     "aim.full":  {"tr": "TAM AI · modelin tamamı",          "en": "FULL AI · the whole model"},
+    # ---- brightness items ----
+    "aib.half":   {"tr": "Dengeli · tiz fazlası yarıya iner", "en": "Balanced · half the extra treble"},
+    "aib.trim16": {"tr": "Parlak · yalnız 16 kHz üstü kısılır", "en": "Bright · trimmed above 16 kHz only"},
+    "aib.full":   {"tr": "En parlak · FlashSR olduğu gibi",   "en": "Brightest · FlashSR as it is"},
+    "tip.ai_bright": {"tr": "FlashSR tizleri kayıpsız kayıttan belirgin biçimde yüksek üretir. "
+                      "Bu ayar fazlalığı kısar; yalnız TAM AI modunda geçerlidir ve "
+                      "çalarken değiştirilebilir (tampon kadar gecikmeyle duyulur).",
+                      "en": "FlashSR makes the treble clearly louder than the lossless recording. "
+                      "This trims the excess. FULL AI mode only; can be changed while playing "
+                      "(heard after the buffer delay)."},
     "tip.ai_mode": {"tr": "Modelin çıktısının ne kadarı kullanılsın. Aşağı indikçe AI daha "
                   "çok bandı yeniden üretir: etki artar, timbre değişme riski artar.",
                   "en": "How much of the model's output is used. Lower means the AI regenerates more "
@@ -132,6 +143,8 @@ _S = {
     # ---- status / dynamic messages ----
     "st.stopped":       {"tr": "Durdu.", "en": "Stopped."},
     "st.loading_delim": {"tr": "De-limiter yükleniyor...", "en": "Loading De-limiter..."},
+    "st.loading_orchestra": {"tr": "Orkestra modelleri GPU'ya yükleniyor, 1 dakikayı bulabilir...",
+                         "en": "Loading the Orchestra models onto the GPU, this can take a minute..."},
     "st.loading_apollo":{"tr": "Apollo modeli yükleniyor (~2 s)...", "en": "Loading Apollo model (~2 s)..."},
     "st.loading_ai":    {"tr": "AI modeli (FlashSR) GPU'ya yükleniyor, ilk açılışta ~15 s...",
                          "en": "Loading AI model (FlashSR) onto the GPU, ~15 s on first start..."},
@@ -183,18 +196,47 @@ _S = {
 
     # ---- backend combo ----
     "be.model_missing": {"tr": "(model kurulu değil)", "en": "(model not installed)"},
+    "be.on_first_start": {"tr": "(ilk başlatmada indirilir)", "en": "(downloads on first start)"},
+    "orc.notice": {
+        "tr": "Orkestra modu <b>Demucs</b> modelini kullanır. İlk seferde yaklaşık {mb} MB, "
+              "Meta'nın sunucusundan ve PyPI'dan indirilir.<br><br>"
+              "<b>Lisans:</b> Demucs'un kodu MIT lisanslıdır, model ağırlıkları değildir. "
+              "Geliştiricisi ağırlıkların yalnız bilimsel amaçla sunulduğunu belirtiyor "
+              "(<a href='{url}'>kaynak</a>); eğitim verisi MUSDB18-HQ da ticari kullanıma "
+              "kapalıdır. Ticari amaçla kullanmayın.",
+        "en": "Orchestra mode uses the <b>Demucs</b> model. The first time, about {mb} MB are "
+              "downloaded from Meta's server and PyPI.<br><br>"
+              "<b>License:</b> the Demucs code is MIT-licensed, the model weights are not. "
+              "Their author says they are provided only for scientific purposes "
+              "(<a href='{url}'>source</a>), and the training data, MUSDB18-HQ, is "
+              "non-commercial. Do not use them commercially."},
+    "orc.accept": {"tr": "Kabul ediyorum, indir", "en": "I accept, download"},
+    "orc.cancel": {"tr": "Vazgeç", "en": "Cancel"},
+    "orc.downloading": {"tr": "Orkestra dosyaları indiriliyor ve doğrulanıyor...",
+                        "en": "Downloading and verifying the Orchestra files..."},
+    "orc.declined": {"tr": "Orkestra dosyaları indirilmedi. Başka bir motor seçebilirsiniz.",
+                     "en": "Orchestra was not downloaded. You can pick another engine."},
+    "orc.failed": {"tr": "Orkestra indirilemedi: {err}", "en": "Orchestra download failed: {err}"},
+    "orc.no_gpu": {"tr": "Orkestra modu için NVIDIA (CUDA) ekran kartı gerekir.",
+                   "en": "Orchestra mode needs an NVIDIA (CUDA) graphics card."},
     "tip.be_ai": {"tr": "Başlatınca yüklenir (~15 s, ~4 GB VRAM). ~0.7 s gecikme ekler: "
                  "müzik için harika, video dudak senkronu için değil.",
                  "en": "Loads on Start (~15 s, ~4 GB VRAM). Adds ~0.7 s latency: great for music, "
                  "not for video lip-sync."},
+    "tip.be_orchestra": {"tr": "Müziği davul, bas, vokal ve diğerleri diye ayırır, FlashSR'ı davul, "
+                      "vokal ve diğerlerine ayrı ayrı, stereo olarak uygular. En çok GPU isteyen "
+                      "mod: RTX 3090'da yaklaşık 1.5x gerçek zaman.",
+                      "en": "Splits the music into drums, bass, vocals and the rest, then runs FlashSR "
+                      "on drums, vocals and the rest separately, in stereo. The heaviest mode: "
+                      "about 1.5x real time on an RTX 3090."},
     "tip.be_apollo": {"tr": "Müzik onarım modeli: kayıplı codec hasarını giderir. Native "
                       "stereo, 0.07 GB VRAM, ~2 s yükleme.",
                       "en": "Music-repair model: fixes lossy-codec damage. Native stereo, "
                       "0.07 GB VRAM, ~2 s load."},
     "tip.preset_dsp_only": {"tr": "Ön ayarlar yalnızca DSP backend'i etkiler",
                             "en": "Presets apply to the DSP backend only"},
-    "tip.gain_apollo": {"tr": "Apollo: kuru/ıslak karışım (1.0 = tamamen model)",
-                        "en": "Apollo: dry/wet blend (1.0 = fully model)"},
+    "tip.gain_apollo": {"tr": "Apollo ve Orkestra: kuru/ıslak karışım (1.0 = tamamen model)",
+                        "en": "Apollo and Orchestra: dry/wet blend (1.0 = fully model)"},
     "tip.gain_topband": {"tr": "Üst bant: üretilen bandın kazancı; TAM AI: karışım",
                          "en": "Top band: gain of the regenerated band; FULL AI: blend"},
 
