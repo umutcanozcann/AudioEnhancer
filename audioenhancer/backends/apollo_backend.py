@@ -53,8 +53,11 @@ class ApolloBackend(EnhancerBackend):
 
         self._pre = StreamingResampler(in_rate, MODEL_RATE, channels)
         self._post = StreamingResampler(MODEL_RATE, out_rate, channels)
+        self._pre_ref = StreamingResampler(in_rate, MODEL_RATE, channels)
+        self._post_dry = StreamingResampler(MODEL_RATE, out_rate, channels)
         self._lim = Limiter(ceiling_db=-0.3, threshold_db=-3.0)
-        self._dry = np.zeros((0, channels), dtype=np.float32)
+        self._dry = np.zeros((0, channels), dtype=np.float32)   # model input
+        self._ref = np.zeros((0, channels), dtype=np.float32)   # true original
 
         self.polish = bool(polish)
         if self.polish:
@@ -110,16 +113,18 @@ class ApolloBackend(EnhancerBackend):
             self.blend = float(max(0.0, min(1.0, blend)))
 
     # ------------------------------------------------------------------ #
-    def process(self, block: np.ndarray) -> np.ndarray:
-        empty = np.zeros((0, self.channels), dtype=np.float32)
+    def render(self, block: np.ndarray, ref: np.ndarray | None = None):
+        empty = (np.zeros((0, self.channels), dtype=np.float32),) * 2
         if self._model is None or block.shape[0] == 0:
             return empty
 
-        x = self._pre.process(block)                    # -> 44.1 kHz
+        x = self._pre.process(block)                    # -> model rate
+        o = x if ref is None else self._pre_ref.process(ref)
         if x.shape[0] == 0:
             return empty
 
         self._dry = np.concatenate((self._dry, x), axis=0)
+        self._ref = np.concatenate((self._ref, o), axis=0)
         wet = self._model.infer(x)
         n = wet.shape[0]
         if n == 0:
@@ -127,10 +132,10 @@ class ApolloBackend(EnhancerBackend):
 
         dry = self._dry[:n]
         self._dry = self._dry[n:]
+        orig = self._post_dry.process(self._ref[:n])
+        self._ref = self._ref[n:]
 
-        if self.bypass:
-            out = dry
-        elif self.blend >= 1.0:
+        if self.blend >= 1.0:
             out = wet
         else:
             out = (1.0 - self.blend) * dry + self.blend * wet
@@ -138,10 +143,10 @@ class ApolloBackend(EnhancerBackend):
         out = self._post.process(np.ascontiguousarray(out, dtype=np.float32))
         if out.shape[0] == 0:
             return empty
-        if self._polish_eq is not None and not self.bypass:
+        if self._polish_eq is not None:
             out = self._polish_eq.process(out)
             out = self._imager.process(out)
-        return self._lim.process(out)
+        return self._lim.process(out), self._lim.process(orig)
 
     def close(self) -> None:
         try:

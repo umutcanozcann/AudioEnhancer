@@ -49,7 +49,7 @@ This file lists every component, its license, and its source.
 | Model | Used for | Source | License |
 |---|---|---|---|
 | **FlashSR** | Audio super-resolution (high-bandwidth restoration) | Code: [jakeoneijk/FlashSR_Inference](https://github.com/jakeoneijk/FlashSR_Inference) · Weights: [jakeoneijk/FlashSR_weights](https://huggingface.co/jakeoneijk/FlashSR_weights) · Redistributed via [laion/FlashSR_One-step…](https://huggingface.co/laion/FlashSR_One-step_Versatile_Audio_Super-resolution) · Paper: [arXiv:2501.10807](https://arxiv.org/abs/2501.10807) (Im & Nam, KAIST, ICASSP 2025) | ⚠️ **No explicit license.** The upstream repo and weights carry **no LICENSE file / license tag**. The LAION *redistribution's* inference script (`enhance.py`) is **Apache-2.0**, but the model weights + original model code (`FlashSR/`, `TorchJaekwon/`) are unlicensed as published. **Confirm terms with the authors before any redistribution.** |
-| **Apollo** | Music restoration (lossy-codec repair) | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) · [HF JusperLee/Apollo](https://huggingface.co/JusperLee/Apollo) | **CC BY-SA 4.0** (attribution + share-alike) |
+| **Apollo** | Music restoration (lossy-codec repair); also the optional "Instruments up front" step of Orchestra mode | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) · [HF JusperLee/Apollo](https://huggingface.co/JusperLee/Apollo) | **CC BY-SA 4.0** (attribution + share-alike) |
 | **De-Limiter** | De-limiting / dynamics recovery | [jeonchangbin49/De-limiter](https://github.com/jeonchangbin49/De-limiter) | **MIT** |
 | **Demucs** `htdemucs_ft` — *code* (package `demucs` 4.1.0) | Orchestra mode: splitting the music into instruments | [adefossez/demucs](https://github.com/adefossez/demucs) · [PyPI](https://pypi.org/project/demucs/) | **MIT**, © Meta Platforms, Inc. and affiliates |
 | **Demucs** `htdemucs_ft` — *pretrained weights* | same | `dl.fbaipublicfiles.com/demucs` (Meta) | ⚠️ **Not MIT; no license granted.** The author: "not covered by the MIT license, and are provided only for scientific purposes" ([issue 327](https://github.com/facebookresearch/demucs/issues/327#issuecomment-1134828611)). Trained on [MUSDB18-HQ](https://zenodo.org/records/3338373) (non-commercial) and 800 further songs. **Do not use commercially.** |
@@ -89,5 +89,5 @@ This file lists every component, its license, and its source.
 
 ---
 
-*Audit date: 2026-12-23. Versions reflect the environment used to build/verify v2.0.0; licenses are stable across
+*Audit date: 2026-12-24. v2.0.1 adds no new package or model. Versions reflect the environment used to build/verify it; licenses are stable across
 minor versions unless noted upstream.*

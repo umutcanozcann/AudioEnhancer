@@ -42,6 +42,8 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 ## 🚀 Highlights
 
 - **Orchestra mode (new in 2.0):** splits the music into instruments and restores drums, vocals and the rest separately, in stereo — live.
+- **Live instrument faders (new in 2.0.1):** vocals, drums, bass and everything else, each with its own level in Orchestra mode, heard at once while the music plays.
+- **Instant A/B:** BYPASS switches between the original and the restored sound immediately, whatever the model's latency.
 - **Four restoration engines** — psychoacoustic **DSP**, neural **FlashSR** super-resolution, **Orchestra** (Demucs + FlashSR) and **Apollo** music restoration — plus an optional **De-Limiter** stage.
 - **ASIO output:** play straight to your DAC through its own ASIO driver, or use WASAPI **exclusive**. Both bypass the Windows mixer.
 - **True 96&nbsp;kHz or 192&nbsp;kHz output** via high-quality SRC (`soxr`), with the DAC's real clock measured before start.
@@ -49,7 +51,7 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 - **Live metering** — spectrum analyzer and level meters so you can see exactly what is happening.
 - **Dark "hi-fi" theme** and a **bilingual UI** (English / Türkçe), switchable on the fly.
 - **Lives in the system tray** — closing the window keeps processing; your settings persist between runs.
-- **Tiny 8.4&nbsp;MB installer** that fetches the Python runtime, PyTorch (CUDA) and the AI models **from their official public sources** on first run — nothing huge is pre-bundled.
+- **Tiny 8.5&nbsp;MB installer** that fetches the Python runtime, PyTorch (CUDA) and the AI models **from their official public sources** on first run — nothing huge is pre-bundled.
 - **Runs DSP-only without a GPU** — the app starts and the DSP backend works even if torch/models are absent; AI rows simply grey out.
 
 ---
@@ -98,6 +100,12 @@ stereo ─▶ Demucs htdemucs_ft ─┬─ drums  (mid + side) ─▶ FlashSR �
 - **Needs a strong NVIDIA GPU:** about **1.5× real time** and 8–9&nbsp;GB VRAM on an RTX 3090, the only card it was
   measured on. Loading takes about 20&nbsp;s, and the music starts roughly 10–15&nbsp;s after that. For music only, not for video.
 - In a small blind test (three songs from 320&nbsp;kbps Vorbis, one listener) it came first twice and second once.
+- **Instrument faders:** vocals, drums, bass and other, from off to +6&nbsp;dB. They are mixed at the DAC, so a change is
+  heard at once. Raising one instrument lowers the others, so nothing distorts.
+- **Instruments up front** *(optional, off by default)*: Apollo first reworks the whole band including the mids, then drums
+  and other instruments are lifted by 2.5&nbsp;dB. In a blind test with one listener and three songs it narrowly beat plain
+  Orchestra (2nd, 2nd, 1st). It moves further from the original, so it is a matter of taste. It also takes 3.7–4.0&nbsp;s of
+  work per 4.48&nbsp;s of music on an RTX 3090, which leaves little room for anything else on the GPU.
 - **Its files are not part of the installation.** On first start the app shows the license terms and, if you accept,
   downloads ~337&nbsp;MB from PyPI and Meta's server. The Demucs **code** is MIT; the **weights** are provided by their
   author *only for scientific purposes* — **do not use them commercially**
@@ -124,7 +132,7 @@ pre-EQ (native rate) ─▶ soxr SRC → 96 kHz ─▶ exciter ─▶ 3-band com
 ```
 
 Resampling happens **before** the exciter so generated harmonics fold above 24&nbsp;kHz (inaudible) rather
-than aliasing into the audible band. The UI shows a **live spectrum** and **peak/RMS level meters**, plus the
+than aliasing into the audible band. The UI shows a **live spectrum** of what the DAC is playing and **peak/RMS level meters**, plus the
 negotiated output rate, drop/underrun counters, and the exact AI latency when a neural backend is active.
 
 ---
@@ -148,7 +156,7 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 Download the small bootstrap installer from the project page and run it:
 
 > 🔗 **https://hopetech.tr/software/audio-enhancer/**
-> `AudioEnhancer_Setup_2.0.0.exe` — **~8.4&nbsp;MB**
+> `AudioEnhancer_Setup_2.0.1.exe` — **~8.5&nbsp;MB**
 
 The installer is a tiny bootstrap. On first run it **downloads everything it needs from the official public
 sources** — the embedded Python runtime (python.org), PyTorch + torchaudio (CUDA build, PyTorch index), and the
@@ -272,14 +280,14 @@ checkbox that applies the gentle air/warmth shelves and stereo widening *after* 
 ```
 Source (VB-CABLE Output / loopback)                    Output (DAC)
         │ capture callback                                   ▲ output callback
-        ▼ (memcpy only)                                      │ (memcpy only)
+        ▼ (memcpy only)                                      │ (bypass, faders)
    ┌─────────┐        ┌──────────────────────────┐     ┌─────────┐
    │ in ring │──────▶ │  worker thread: backend   │────▶│ out ring│
    └─────────┘        │  DSP chain / AI model     │     └─────────┘
                       └──────────────────────────┘
 ```
 
-- Audio driver callbacks only move data; **all DSP runs on a worker thread** (real-time-safe, no allocation in callbacks).
+- **All DSP and AI work runs on a worker thread.** The driver callbacks move data; the output callback also applies bypass and the instrument levels.
 - Capture and DAC run on independent clocks; the **ring buffers** absorb jitter and bound drift (rare drop/underrun, counted in the UI).
 - Measured DSP cost: ~0.5&nbsp;ms per 512-frame block ⇒ **~22× real-time on CPU**.
 - FlashSR streaming uses overlap-add with a sin²/cos² crossfade to turn a fixed-window model into a continuous stream, with warmup-at-load so the first block already runs at full speed.
@@ -311,7 +319,7 @@ audioenhancer/
   audio_devices.py    # device enumeration / loopback
   dsp/                # exciter, compressor, limiter, stereo, SRC
   backends/           # dsp_backend, ai_backend (FlashSR), orchestra_backend, apollo_backend, delimiter_backend
-  gui/                # main_window, theme (dark hi-fi QSS), i18n, meters, spectrum
+  gui/                # main_window, theme (dark hi-fi QSS), i18n, meters, spectrum, toggle, icon
 installer/
   setup_portable.py   # the bootstrap installer source (downloads runtime + models)
 tools/
@@ -373,10 +381,11 @@ kaynaklar (YouTube, düşük bitrate MP3, tarayıcı sesi) tarafından yok edile
 WASAPI **exclusive** üzerinden **24-bit / 96&nbsp;kHz** (isterseniz 192&nbsp;kHz) çıkış verir.
 
 - **Orkestra modu (2.0 ile yeni):** müziği enstrümanlara ayırır; davul, vokal ve diğerlerini ayrı ayrı, stereo onarır. Güçlü bir NVIDIA kart ister (RTX 3090'da ~1,5x gerçek zaman, 8–9&nbsp;GB VRAM). Dosyaları ilk başlatmada, lisans koşullarını kabul ederseniz indirilir; Demucs ağırlıkları yalnız bilimsel amaçla sunulur, ticari kullanmayın.
+- **Enstrüman kaydırıcıları (2.0.1 ile yeni):** Orkestra modunda vokal, davul, bas ve diğerlerinin seviyesi çalarken ayrı ayrı değişir ve hemen duyulur. İsteğe bağlı **Enstrümanlar önde** seçeneği orta sesleri de Apollo'ya işletir ve enstrümanları öne alır; ekran kartını daha çok yorar.
 - **Dört motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Orkestra (Demucs + FlashSR), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
 - **ASIO çıkışı:** DAC'inizin kendi ASIO sürücüsüyle doğrudan çalar; ASIO sürücüsü yoksa WASAPI exclusive kullanılır. İkisi de Windows karıştırıcısını atlar.
 - **Arayüz:** koyu "hi-fi" tema, **Türkçe/İngilizce** (anında geçiş), sistem tepsisinde çalışır, ayarlar kalıcı.
-- **Kurulum:** ~8.4&nbsp;MB'lık küçük kurulumcu, ilk çalıştırmada Python + PyTorch (CUDA) + modelleri **resmî public kaynaklardan** indirir; admin gerektirmez.
+- **Kurulum:** ~8.5&nbsp;MB'lık küçük kurulumcu, ilk çalıştırmada Python + PyTorch (CUDA) + modelleri **resmî public kaynaklardan** indirir; admin gerektirmez.
 - **GPU şart değil:** torch/modeller yoksa uygulama DSP modunda çalışmaya devam eder.
 
 Kayıpsız Hi-Res (Qobuz/ASIO) için bu uygulamaya gerek yok — onları bit-perfect bırakın; AudioEnhancer asıl

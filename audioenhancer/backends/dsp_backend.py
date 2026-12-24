@@ -24,7 +24,6 @@ class DSPBackend(EnhancerBackend):
     def set_preset(self, preset: Preset) -> None:
         self._chain.set_preset(preset)
 
-    def process(self, block: np.ndarray) -> np.ndarray:
-        dry = self._dry_rs.process(block)
-        wet = self._chain.process(block)
-        return dry if self.bypass else wet
+    def render(self, block: np.ndarray, ref: np.ndarray | None = None):
+        dry = self._dry_rs.process(block if ref is None else ref)
+        return self._chain.process(block), dry

@@ -80,6 +80,15 @@ class RingBuffer:
                 out[avail:] = 0.0
             return out, avail
 
+    def latest(self, n: int, ago: int = 0) -> np.ndarray:
+        """Copy of ``n`` frames that ended ``ago`` frames before the newest one
+        written. Consumes nothing; short when not enough was written yet."""
+        with self._lock:
+            ago = min(max(ago, 0), self._count)
+            n = min(n, self._count - ago)
+            idx = (self._w - ago - n + np.arange(n)) % self.capacity
+            return self._buf[idx]
+
     def clear(self):
         with self._lock:
             self._w = self._r = self._count = 0

@@ -89,6 +89,8 @@ class AIBackend(EnhancerBackend):
 
         self._pre = StreamingResampler(in_rate, MODEL_RATE, channels)
         self._post = StreamingResampler(MODEL_RATE, out_rate, channels)
+        self._pre_ref = StreamingResampler(in_rate, MODEL_RATE, channels)
+        self._post_dry = StreamingResampler(MODEL_RATE, out_rate, channels)
         # Steep-ish high-pass so we only take the reconstructed top octave.
         self._hp = self._make_hp(self.hf_cutoff)
         self._lim = Limiter(ceiling_db=-0.3, threshold_db=-3.0)
@@ -108,6 +110,7 @@ class AIBackend(EnhancerBackend):
         # The tone filter is TONE_DELAY late, so the originals are held back too.
         self._mid_buf = np.zeros(TONE_DELAY, dtype=np.float32)
         self._side_buf = np.zeros(TONE_DELAY, dtype=np.float32)
+        self._ref = np.zeros((TONE_DELAY, channels), dtype=np.float32)
 
         if not is_installed(self.model_dir):
             self._reason = (
@@ -174,12 +177,13 @@ class AIBackend(EnhancerBackend):
         return self._model.lookahead_ms if self._model else 0.0
 
     # ------------------------------------------------------------------ #
-    def process(self, block: np.ndarray) -> np.ndarray:
-        empty = np.zeros((0, self.channels), dtype=np.float32)
+    def render(self, block: np.ndarray, ref: np.ndarray | None = None):
+        empty = (np.zeros((0, self.channels), dtype=np.float32),) * 2
         if self._model is None or block.shape[0] == 0:
             return empty
 
         x = self._pre.process(block)                 # -> 48 kHz
+        o = x if ref is None else self._pre_ref.process(ref)
         if x.shape[0] == 0:
             return empty
 
@@ -192,6 +196,7 @@ class AIBackend(EnhancerBackend):
 
         self._mid_buf = np.concatenate((self._mid_buf, mid))
         self._side_buf = np.concatenate((self._side_buf, side))
+        self._ref = np.concatenate((self._ref, o))
 
         enhanced = self._model.infer(mid)             # 0 or more samples
         n = enhanced.shape[0]
@@ -203,10 +208,10 @@ class AIBackend(EnhancerBackend):
         orig_side = self._side_buf[:n]
         self._mid_buf = self._mid_buf[n:]
         self._side_buf = self._side_buf[n:]
+        orig = self._post_dry.process(self._ref[:n])
+        self._ref = self._ref[n:]
 
-        if self.bypass:
-            out_mid = orig_mid
-        elif self.mode == "full":
+        if self.mode == "full":
             # Use the model's whole reconstruction, not just its top band.
             # It is generative, so its absolute level drifts from the source;
             # level-match to the original mid (smoothed, to avoid pumping)
@@ -234,10 +239,10 @@ class AIBackend(EnhancerBackend):
         out = self._post.process(out)                 # -> 96 kHz
         if out.shape[0] == 0:
             return empty
-        if self._polish_eq is not None and not self.bypass:
+        if self._polish_eq is not None:
             out = self._polish_eq.process(out)
             out = self._imager.process(out)
-        return self._lim.process(out)
+        return self._lim.process(out), self._lim.process(orig)
 
     def close(self) -> None:
         """Release the model AND hand the VRAM back.

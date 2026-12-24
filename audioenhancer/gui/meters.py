@@ -37,7 +37,11 @@ class LevelMeter(QtWidgets.QWidget):
         grad.setColorAt(0.82, QtGui.QColor(255, 180, 84))
         grad.setColorAt(1.0, QtGui.QColor(255, 93, 108))
         p.fillRect(r.left(), r.top(), w, r.height(), QtGui.QBrush(grad))
-        p.setPen(QtGui.QColor(139, 148, 167))
-        p.drawText(r.adjusted(6, 0, 0, 0), QtCore.Qt.AlignVCenter,
-                   f"{self._label}  {db:5.1f} dBFS")
+        # Dark text on the bar, light text beside it: readable at any level.
+        text = f"{self._label}  {db:5.1f} dBFS"
+        for x0, x1, colour in ((r.left(), r.left() + w, "#04101f"),
+                               (r.left() + w, r.right() + 1, "#e8ecf3")):
+            p.setClipRect(QtCore.QRect(x0, r.top(), x1 - x0, r.height() + 1))
+            p.setPen(QtGui.QColor(colour))
+            p.drawText(r.adjusted(6, 0, 0, 0), QtCore.Qt.AlignVCenter, text)
         p.end()

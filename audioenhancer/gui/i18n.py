@@ -65,6 +65,31 @@ _S = {
                          "en": "WASAPI exclusive  ·  bit-perfect, no mixer resampling"},
     "chk.polish":       {"tr": "AI üzerine DSP cilası  ·  hava + sıcaklık + genişlik",
                          "en": "DSP polish over AI  ·  air + warmth + width"},
+    "card.stems":       {"tr": "ENSTRÜMANLAR", "en": "INSTRUMENTS"},
+    "stem.vocals":      {"tr": "Vokal", "en": "Vocals"},
+    "stem.drums":       {"tr": "Davul", "en": "Drums"},
+    "stem.bass":        {"tr": "Bas", "en": "Bass"},
+    "stem.other":       {"tr": "Diğer", "en": "Other"},
+    "stem.off":         {"tr": "Kapalı", "en": "Off"},
+    "stem.reset":       {"tr": "Sıfırla", "en": "Reset"},
+    "tip.stems":        {"tr": "Çalarken hemen duyulur. Bir enstrümanı 0 dB'nin üstüne çıkarmak "
+                               "bozulma olmasın diye diğerlerini kısar. En solda enstrüman "
+                               "kapanır; ayırma kusursuz olmadığından hafif izi kalabilir. "
+                               "Diğer: gitar, piyano, yaylılar ve geri kalan her şey.",
+                         "en": "Heard at once while playing. Raising an instrument above 0 dB "
+                               "lowers the others instead, so nothing distorts. Fully left turns "
+                               "it off; a faint trace can remain, as the separation is not "
+                               "perfect. Other: guitar, piano, strings and everything else."},
+    "chk.forward":      {"tr": "Enstrümanlar önde  ·  orta bantta Apollo yapay zekâsı",
+                         "en": "Instruments up front  ·  Apollo AI on the mids"},
+    "tip.forward":      {"tr": "Yalnız Orkestra: önce Apollo bütün bandı, orta sesler dahil, işler; "
+                               "sonra davul ve diğer enstrümanlar 2,5 dB öne alınır. Orijinalden "
+                               "daha çok uzaklaşır, beğeni meselesidir. Ses yaklaşık aynı "
+                               "yükseklikte kalır.",
+                         "en": "Orchestra only: Apollo first reworks the whole band including the "
+                               "mids, then drums and other instruments are lifted by 2.5 dB. It "
+                               "moves further from the original, so it is a matter of taste. The "
+                               "loudness stays about the same."},
     "chk.delim":        {"tr": "Dinamik geri kazanım (De-limiter)  ·  +1.1 s gecikme",
                          "en": "Dynamic recovery (De-limiter)  ·  +1.1 s latency"},
     "chk.delim.nomodel":{"tr": "Dinamik geri kazanım (De-limiter) — model yok (models/delimiter)",

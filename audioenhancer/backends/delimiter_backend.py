@@ -27,10 +27,9 @@ below the soft-knee safety limiter that sits at the end of every backend (it
 starts bending at -3 dBFS and would squash the peaks again).
 
 Bypass (the B key) must not simply play the louder original, or the A/B would be
-judged on loudness. While bypassed, the delayed original is scaled by the
+judged on loudness. The original handed on for bypass is therefore scaled by the
 measured level difference (a slow RMS ratio between wet and dry). The two paths
-then reach the ear at matched average loudness, and the model keeps running so
-the toggle stays instant and sample-aligned.
+then reach the ear at matched average loudness.
 """
 
 from __future__ import annotations
@@ -64,7 +63,8 @@ class DeLimiterStage(EnhancerBackend):
         self._dev = "cpu"
 
         self._pre = StreamingResampler(self.in_rate, MODEL_RATE, channels)
-        self._post = StreamingResampler(MODEL_RATE, self.in_rate, channels)
+        # Wet and original side by side, so they stay sample-aligned.
+        self._post = StreamingResampler(MODEL_RATE, self.in_rate, 2 * channels)
         # Zero left context so the first hop has a full-size window.
         self._x = np.zeros((L_CTX, channels), dtype=np.float32)
         self._pos = L_CTX
@@ -113,10 +113,6 @@ class DeLimiterStage(EnhancerBackend):
     def latency_ms(self) -> float:
         return self.inner.latency_ms + self.own_latency_ms
 
-    def set_bypass(self, on: bool) -> None:
-        self.bypass = bool(on)
-        self.inner.set_bypass(on)
-
     def set_preset(self, preset) -> None:
         self.inner.set_preset(preset)
 
@@ -133,7 +129,8 @@ class DeLimiterStage(EnhancerBackend):
         return g[0, 0].float().cpu().numpy()
 
     def process_44k(self, x: np.ndarray) -> np.ndarray:
-        """Core: 44.1 kHz in -> 44.1 kHz out, delayed by HOP + R_CTX at most."""
+        """Core: 44.1 kHz in -> 44.1 kHz out, delayed by HOP + R_CTX at most.
+        Returns the wet channels followed by the level-matched original ones."""
         if x.shape[0]:
             self._x = np.concatenate((self._x, x), axis=0)
         outs = []
@@ -158,11 +155,8 @@ class DeLimiterStage(EnhancerBackend):
             if self._e_in > 0.0:
                 self._match = float(np.clip(np.sqrt(self._e_out / self._e_in), 0.05, 1.0))
 
-            if self.bypass:
-                ramp = np.linspace(prev, self._match, HOP, dtype=np.float32)[:, None]
-                outs.append((seg * ramp).astype(np.float32))
-            else:
-                outs.append(wet.astype(np.float32))
+            ramp = np.linspace(prev, self._match, HOP, dtype=np.float32)[:, None]
+            outs.append(np.hstack((wet, seg * ramp)).astype(np.float32))
 
             s = self.stats
             s["hops"] += 1
@@ -176,11 +170,22 @@ class DeLimiterStage(EnhancerBackend):
                 self._x = self._x[drop:]
                 self._pos -= drop
         if not outs:
-            return np.zeros((0, self.channels), dtype=np.float32)
+            return np.zeros((0, 2 * self.channels), dtype=np.float32)
         return np.concatenate(outs, axis=0)
 
-    def process(self, block: np.ndarray) -> np.ndarray:
-        empty = np.zeros((0, self.channels), dtype=np.float32)
+    @property
+    def stems(self) -> tuple:
+        return self.inner.stems
+
+    def render(self, block: np.ndarray, ref: np.ndarray | None = None):
+        return self.inner.render(*self._stage(block))
+
+    def render_stems(self, block: np.ndarray, ref: np.ndarray | None = None):
+        return self.inner.render_stems(*self._stage(block))
+
+    def _stage(self, block: np.ndarray):
+        """The inner backend's input and its level-matched original."""
+        empty = (np.zeros((0, self.channels), dtype=np.float32),) * 2
         if self._model is None or block.shape[0] == 0:
             return empty
         x = self._pre.process(block)
@@ -190,7 +195,8 @@ class DeLimiterStage(EnhancerBackend):
         z = self._post.process(y)
         if z.shape[0] == 0:
             return empty
-        return self.inner.process(np.ascontiguousarray(z, dtype=np.float32))
+        c = self.channels
+        return np.ascontiguousarray(z[:, :c]), np.ascontiguousarray(z[:, c:])
 
     def close(self) -> None:
         try:

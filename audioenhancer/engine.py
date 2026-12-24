@@ -8,6 +8,13 @@ Design (matches the advisor's real-time-safety guidance):
 * A dedicated *worker thread* pulls from the input ring, runs the backend
   (DSP or AI), and pushes to the output ring. Heavy work and allocation live
   here, safely off the driver thread.
+* The output ring holds the enhanced signal AND the aligned original. Bypass
+  picks one in the output callback, so it is heard at once no matter how many
+  seconds a windowed AI model needs buffered. The spectrum is taken from what
+  that callback handed to the DAC, for the same reason.
+* A backend that keeps the instruments apart (Orchestra) adds them to the ring,
+  so their levels are also applied in the output callback, just before the
+  safety limiter.
 * Capture and the DAC run on independent clocks. The rings absorb jitter; slow
   clock drift is bounded by the ring capacity (oldest data is dropped on
   overflow, silence is emitted on underrun) and both are counted for the UI. A
@@ -22,6 +29,7 @@ for, so the true DAC clock is measured from the callbacks (``dac_hz``).
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from dataclasses import dataclass, field
@@ -31,6 +39,7 @@ import sounddevice as sd
 
 from .audio_devices import Device
 from .backends.base import EnhancerBackend
+from .dsp.limiter import Limiter
 from .ringbuffer import RingBuffer
 
 
@@ -53,38 +62,40 @@ class EngineStats:
     output_name: str = ""
     backend_name: str = ""
     error: str = ""
-    spec_dry: object = None      # dB per log band, captured signal
-    spec_wet: object = None      # dB per log band, what goes to the DAC
     extra: dict = field(default_factory=dict)
 
 
+BYPASS_FADE_S = 0.02            # crossfade, so switching never clicks
 SPEC_BANDS = 72
 SPEC_FMIN, SPEC_FMAX = 30.0, 24000.0
 _SPEC_EDGES = np.geomspace(SPEC_FMIN, SPEC_FMAX, SPEC_BANDS + 1)
 
 
-def _spectrum(x: np.ndarray, fs: int) -> np.ndarray | None:
-    """Fold one FFT into log-spaced bands (dB). Cheap enough for the worker."""
-    n = min(x.shape[0], 4096)
-    if n < 512:
-        return None
-    m = x[-n:]
-    m = m.mean(axis=1) if m.ndim > 1 else m
+def _spec_size(fs: int) -> int:
+    """About 43 ms of audio: short enough to follow the beat."""
+    return 4096 if fs <= 100000 else 8192
+
+
+@functools.lru_cache(maxsize=8)
+def _spec_plan(n: int, fs: int):
     w = np.hanning(n)
-    # Normalise by the window's coherent gain so the level does not depend on
-    # the block size: a 1024-frame block and a 4096-frame burst must land on
-    # the same scale, otherwise dry and wet are not comparable.
-    X = np.abs(np.fft.rfft(m * w)) ** 2 / (float(np.sum(w)) ** 2 + 1e-20)
     f = np.fft.rfftfreq(n, 1.0 / fs)
+    a = np.searchsorted(f, _SPEC_EDGES[:-1])
+    b = np.maximum(np.searchsorted(f, _SPEC_EDGES[1:]), a + 1)
+    ok = b <= f.size                    # bands above Nyquist stay at the floor
+    return w, 1.0 / float(np.sum(w)) ** 2, a[ok], b[ok], int(ok.sum())
+
+
+def _spectrum(x: np.ndarray, fs: int) -> np.ndarray | None:
+    """Fold one FFT into log-spaced bands (dB); cheap enough for 60 a second."""
+    n = _spec_size(fs)
+    if x.shape[0] < n:
+        return None
+    w, norm, a, b, k = _spec_plan(n, fs)
+    p = np.abs(np.fft.rfft(x[-n:].mean(axis=1) * w)) ** 2 * norm
+    c = np.concatenate(([0.0], np.cumsum(p)))
     out = np.full(SPEC_BANDS, -120.0, dtype=np.float32)
-    for i in range(SPEC_BANDS):
-        a = int(np.searchsorted(f, _SPEC_EDGES[i]))
-        b = int(np.searchsorted(f, _SPEC_EDGES[i + 1]))
-        if a >= X.size:
-            break                      # above Nyquist: stays at the floor
-        seg = X[a:max(b, a + 1)]
-        if seg.size:
-            out[i] = 10.0 * np.log10(float(seg.mean()) + 1e-12)
+    out[:k] = 10.0 * np.log10(np.maximum((c[b] - c[a]) / (b - a), 0.0) + 1e-12)
     return out
 
 
@@ -158,11 +169,42 @@ class Engine:
         self._backend: EnhancerBackend | None = None
         self._channels = 2
         self._proc_block = 1024
-        self._last_spec = 0.0
+        self._bypass = False
+        self._levels = {}           # instrument -> gain, 1.0 when absent
+        self._stems = ()
+        self._goal = np.ones(0, dtype=np.float32)
+        self._played_at = 0.0       # when the newest of it was handed over
+        self._played = None         # last second sent to the DAC: [out | original]
 
     # ------------------------------------------------------------------ #
     def is_running(self) -> bool:
         return self._running
+
+    def set_bypass(self, on: bool):
+        """Play the original instead; takes effect in the next output callback."""
+        self._bypass = bool(on)
+
+    def set_levels(self, gains: dict):
+        """Gain of each instrument (0 = silent), heard in the next callback. A
+        raised instrument lowers the others instead of pushing the sum into the
+        safety limiter, so the balance changes but nothing distorts."""
+        self._levels = dict(gains)
+        g = np.array([self._levels.get(n, 1.0) for n in self._stems], dtype=np.float32)
+        self._goal = g / max(1.0, float(g.max())) if g.size else g
+
+    def spectrum(self):
+        """(original, output) band levels in dB of the music heard right now,
+        or (None, None). Called by the UI, never by an audio thread."""
+        played, rate = self._played, self.stats.out_rate_actual
+        if not self._running or played is None or not rate:
+            return None, None
+        # The newest samples still sit in the driver's buffer. Counting from the
+        # time they were handed over also moves the picture on between callbacks.
+        ago = (self.stats.extra.get("out_latency_s", 0.0)
+               - (time.perf_counter() - self._played_at))
+        x = played.latest(_spec_size(rate), int(max(0.0, ago) * rate))
+        c = self._channels
+        return _spectrum(x[:, c:], rate), _spectrum(x[:, :c], rate)
 
     def set_backend(self, backend: EnhancerBackend):
         """Hot-swap the backend (e.g. on preset change). The worker reads
@@ -189,7 +231,11 @@ class Engine:
         # playback gaps every hop. The caller sizes this from the model window.
         ring_s = max(2.0, float(ring_seconds))
         self._in_ring = RingBuffer(int(max(in_rate, 48000) * ring_s), channels)
-        self._out_ring = RingBuffer(int(out_rate * ring_s), channels)
+        self._stems = tuple(backend.stems)
+        self.set_levels(self._levels)
+        self._out_ring = RingBuffer(int(out_rate * ring_s),
+                                    (2 + len(self._stems)) * channels)
+        self._played = RingBuffer(int(out_rate * 1.5), 2 * channels)
 
         self.stats = EngineStats(
             in_rate=in_rate, out_rate_req=out_rate, exclusive=exclusive,
@@ -261,6 +307,11 @@ class Engine:
     def _start_output(self, output: Device, out_rate: int, channels: int,
                       exclusive: bool, out_latency: float, prefill_ms: int):
         self._clk = None
+        mix = 1.0 if self._bypass else 0.0          # 1 = original
+        step = 1.0 / (BYPASS_FADE_S * out_rate)
+        stems = len(self._stems)
+        level = self._goal.copy()                   # gain in effect right now
+        limiter = Limiter(ceiling_db=-0.3, threshold_db=-3.0)
 
         def out_cb(outdata, frames, t, status):
             # Drivers do not always report a missed deadline, so time it here.
@@ -272,10 +323,34 @@ class Engine:
                 self.stats.late += 1
 
         def _fill(outdata, frames, t, status):  # noqa: ARG001
+            nonlocal mix, level
             if status and (status.output_underflow or status.output_overflow):
                 self.stats.drv_out += 1
             data, got = self._out_ring.read(frames)
-            outdata[:] = data
+            if stems:
+                want = self._goal
+                if not (np.array_equal(level, want) and (want == 1.0).all()):
+                    ramp = np.arange(1, frames + 1, dtype=np.float32)[:, None] * step
+                    g = level + np.clip(want - level, -ramp, ramp)
+                    level = g[-1].copy() if frames else level
+                    data[:, :channels] += np.einsum(
+                        "nk,nkc->nc", g - 1.0,
+                        data[:, 2 * channels:].reshape(frames, stems, channels))
+                data[:, :channels] = limiter.process(data[:, :channels])
+                data = data[:, :2 * channels]
+            goal = 1.0 if self._bypass else 0.0
+            if mix == goal:
+                outdata[:] = data[:, channels:] if goal else data[:, :channels]
+            else:
+                ramp = np.arange(1, frames + 1, dtype=np.float32) * step
+                g = (np.minimum(mix + ramp, 1.0) if goal > mix
+                     else np.maximum(mix - ramp, 0.0))
+                mix = float(g[-1]) if frames else mix
+                g = g[:, None]
+                outdata[:] = (1.0 - g) * data[:, :channels] + g * data[:, channels:]
+            data[:, :channels] = outdata
+            self._played.write(data)
+            self._played_at = time.perf_counter()
             if got < frames:
                 self.stats.underruns += 1
             # True DAC clock, from callback timing (10 s windows).
@@ -320,26 +395,17 @@ class Engine:
                 continue
             data, _ = self._in_ring.read(pb)
             try:
-                out = self._backend.process(data)
+                be = self._backend
+                out = np.hstack(be.render_stems(data) if self._stems
+                                else be.render(data))
             except Exception as e:
                 self.stats.error = f"backend: {type(e).__name__}: {e}"
-                out = np.zeros((0, self._channels), dtype=np.float32)
-            # Spectrum for the UI, throttled (~15 Hz). Worker thread, so this
-            # never touches the audio callbacks.
-            now = time.monotonic()
-            if now - self._last_spec > 0.066:
-                self._last_spec = now
-                try:
-                    self.stats.spec_dry = _spectrum(data, self.stats.in_rate)
-                    if out.shape[0]:
-                        self.stats.spec_wet = _spectrum(
-                            out, self.stats.out_rate_actual or self.stats.out_rate_req)
-                except Exception:
-                    pass
-
+                out = np.zeros((0, self._out_ring.channels), dtype=np.float32)
             if out.shape[0]:
                 before = self._out_ring.free()
-                self._out_ring.write(out)
+                # In pieces: a long copy would hold the lock the DAC callback needs.
+                for i in range(0, out.shape[0], 8192):
+                    self._out_ring.write(out[i:i + 8192])
                 if out.shape[0] > before:
                     self.stats.overruns += 1
 

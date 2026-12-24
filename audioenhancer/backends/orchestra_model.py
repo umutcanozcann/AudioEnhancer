@@ -16,6 +16,12 @@ its two channels would cost a quarter of the GPU time.
 Speed: the vocoder took over half of the time, mostly in its anti-aliased
 activations. ``_FastAct`` is the same arithmetic in half precision (measured
 -57 dB or lower against the original output).
+
+``forward=True`` brings the instruments to the front: Apollo restores the whole
+mix first, which also reworks the mids, and drums and other are lifted by
+FORWARD_DB. In a second blind test (24 Dec 2026, same songs and listener) this
+came 2nd, 2nd and 1st, plain Orchestra 1st, unplaced and 2nd: a matter of taste,
+so it is an option. The mids move away from the lossless recording.
 """
 
 from __future__ import annotations
@@ -41,6 +47,9 @@ SOURCES = {"drums": "f7e0c4bc-ba3fe64a", "bass": "d12395a8-e57c48e6",
            "other": "92cfc3b6-ef3bcb9c", "vocals": "04573f0d-f3cf25b2"}
 RESTORED = ("drums", "other", "vocals")
 SILENCE = 1e-4                      # RMS below this is passed through
+FRONT_PAD = 48000                   # real audio around Apollo's window, 1 s
+FORWARD_DB = 2.5                    # lift of drums and other
+FORWARD_TRIM_DB = -2.0              # keeps the loudness of plain Orchestra
 
 
 def default_model_dir() -> str:
@@ -112,7 +121,7 @@ class OrchestraStreamer:
     model_rate = MODEL_RATE
 
     def __init__(self, model_dir: str | None = None, device: str = "cuda",
-                 num_steps: int = 8, pace: float = 0.0):
+                 num_steps: int = 8, pace: float = 0.0, forward: bool = False):
         self.model_dir = model_dir or default_model_dir()
         if not is_installed(self.model_dir):
             raise FileNotFoundError(f"Orchestra not installed under {self.model_dir}")
@@ -121,11 +130,17 @@ class OrchestraStreamer:
             raise RuntimeError("needs an NVIDIA GPU")
         self._torch = torch
         self.device = torch.device(device)
-        self.lookahead_ms = 1000.0 * WINDOW / MODEL_RATE
+        self._pad = FRONT_PAD if forward else 0
+        self._front = None
+        self.lookahead_ms = 1000.0 * (WINDOW + self._pad) / MODEL_RATE
         self.pace = float(max(0.0, min(0.95, pace)))
         self._null = open(os.devnull, "w")
         self._flash = FlashSRStreamer(device=device, window=WINDOW,
                                       num_steps=num_steps, warmup=False)
+        if forward:
+            from .apollo_model import ApolloStreamer
+            self._front = ApolloStreamer(device=device, profile="best",
+                                         variant="original")
         # Autotuning cost ~30 s at load here and gained nothing in speed.
         torch.backends.cudnn.benchmark = False
         self.num_steps = self._flash.num_steps
@@ -140,12 +155,15 @@ class OrchestraStreamer:
         self._fade_in, self._fade_out = np.sin(t) ** 2, np.cos(t) ** 2
         self._pacer = None
         noise = np.random.default_rng(0).normal(
-            0, 0.05, (CONTEXT + WINDOW, 2)).astype(np.float32)
+            0, 0.05, (self._need, 2)).astype(np.float32)
         self.reset()
-        self._restore(noise)
+        self._window(noise)
         if self.pace > 0.0:
-            self._pacer = LeafPacer(torch, net, net.vae.autoencoder, *self._split)
-            self._pacer.measure(lambda: self._restore(noise))
+            nets = [net, net.vae.autoencoder, *self._split]
+            if self._front is not None:
+                nets.append(self._front.model)
+            self._pacer = LeafPacer(torch, *nets)
+            self._pacer.measure(lambda: self._window(noise))
         self.reset()
 
     # ------------------------------------------------------------------ #
@@ -205,10 +223,35 @@ class OrchestraStreamer:
         out["other"] = x[-WINDOW:] - sum(out[n] for n in SOURCES if n != "other")
         return out
 
+    @property
+    def _need(self) -> int:
+        """Input samples one window takes, past and future audio included."""
+        return CONTEXT + WINDOW + self._pad
+
+    def _window(self, x: np.ndarray) -> np.ndarray:
+        """[_need, 2] of input -> the restored [WINDOW, 8] that follows CONTEXT."""
+        if self._front is None:
+            return self._restore(x)
+        import soxr
+        # Apollo sees real audio on both sides of the window. Demucs' context
+        # is taken from Apollo's earlier output, as if it were one stream.
+        seg = x[CONTEXT - self._pad:]
+        y = self._front._infer(soxr.resample(seg, MODEL_RATE, SEP_RATE))
+        y = soxr.resample(y, SEP_RATE, MODEL_RATE)[self._pad:self._pad + WINDOW]
+        if len(y) != WINDOW or not np.isfinite(y).all():
+            y = x[CONTEXT:CONTEXT + WINDOW]
+        fixed = np.concatenate((self._past, y)).astype(np.float32)
+        self._past = fixed[HOP:HOP + CONTEXT]
+        return self._restore(fixed) * 10 ** (FORWARD_TRIM_DB / 20)
+
     def _restore(self, x: np.ndarray) -> np.ndarray:
+        """-> [WINDOW, 8], two channels per source, in the order of SOURCES."""
         torch = self._torch
         with self._quiet(), torch.inference_mode():
             parts = self._separate(x)
+            if self._front is not None:
+                for name in ("drums", "other"):
+                    parts[name] = parts[name] * 10 ** (FORWARD_DB / 20)
             ms = []
             for name in RESTORED:
                 p = parts[name]
@@ -228,23 +271,30 @@ class OrchestraStreamer:
             self._gain[i] = (g[i] if self._gain[i] is None
                              else 0.85 * self._gain[i] + 0.15 * g[i])
             out[i] *= self._gain[i]
-        mid, side = out[0::2].sum(0), out[1::2].sum(0)
-        return (np.stack([mid + side, mid - side], axis=1)
-                + parts["bass"]).astype(np.float32)
+        for i, name in enumerate(RESTORED):
+            mid, side = out[2 * i], out[2 * i + 1]
+            parts[name] = np.stack([mid + side, mid - side], axis=1)
+        stems = [parts[name] for name in SOURCES]
+        return np.hstack(stems).astype(np.float32)
 
     # ------------------------------------------------------------------ #
     def infer(self, x: np.ndarray) -> np.ndarray:
         """Feed [n, 2] @48 kHz; return finalised [m, 2] (m may be 0)."""
+        y = self.infer_stems(x)
+        return y.reshape(len(y), len(SOURCES), 2).sum(axis=1)
+
+    def infer_stems(self, x: np.ndarray) -> np.ndarray:
+        """Like ``infer``, but [m, 8]: two channels per source."""
         if x.size:
             self._in = np.concatenate((self._in, np.asarray(x, dtype=np.float32)))
         emitted = []
-        while self._in.shape[0] >= CONTEXT + WINDOW:
-            seg = self._in[:CONTEXT + WINDOW]
+        while self._in.shape[0] >= self._need:
+            seg = self._in[:self._need]
             if self._pacer is not None:
-                y = self._pacer.run(lambda: self._restore(seg),
+                y = self._pacer.run(lambda: self._window(seg),
                                     self.pace * HOP / MODEL_RATE)
             else:
-                y = self._restore(seg)
+                y = self._window(seg)
             if not self._first:
                 y[:OVERLAP] = y[:OVERLAP] * self._fade_in + self._tail
             self._tail = y[HOP:] * self._fade_out
@@ -252,12 +302,13 @@ class OrchestraStreamer:
             self._in = self._in[HOP:]
             self._first = False
         if not emitted:
-            return np.zeros((0, 2), dtype=np.float32)
+            return np.zeros((0, 2 * len(SOURCES)), dtype=np.float32)
         return np.concatenate(emitted)
 
     def reset(self):
         self._in = np.zeros((CONTEXT, 2), dtype=np.float32)
-        self._tail = np.zeros((OVERLAP, 2), dtype=np.float32)
+        self._past = np.zeros((CONTEXT, 2), dtype=np.float32)   # Apollo's output
+        self._tail = np.zeros((OVERLAP, 2 * len(SOURCES)), dtype=np.float32)
         self._gain = [None] * (2 * len(RESTORED))
         self._first = True
 
@@ -265,6 +316,8 @@ class OrchestraStreamer:
         self._split = []
         self._pacer = None
         try:
+            if self._front is not None:
+                self._front.close()
             self._flash.close()
             self._null.close()
         except Exception:

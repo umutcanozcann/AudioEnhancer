@@ -1,14 +1,13 @@
 """Live spectrum comparison: what the backend actually adds.
 
-Draws two curves on a log-frequency axis - the captured signal (dry) and what
-leaves for the DAC (wet) - and shades the region where the output has more
+Draws two curves on a log-frequency axis - the original (dry) and what is being
+played (wet), both of the same moment - and shades the region where the output has more
 energy than the input. That shaded area *is* the restoration: with FlashSR you
 see it appear above the codec cutoff; with Apollo you see it spread across the
 band instead; with the DSP chain you see the exciter's top-octave lift.
 
-The band values are computed in the engine's worker thread (cheap: one 4096-pt
-FFT folded into ~72 log-spaced bands) and only the small band arrays reach the
-GUI, so painting stays light.
+The engine hands over ~72 log-spaced band levels of the audio at the DAC, so the
+picture follows the music even while a model is busy for seconds.
 """
 
 from __future__ import annotations
@@ -19,8 +18,12 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from .i18n import t
 
 FMIN, FMAX = 30.0, 24000.0
-DB_MIN, DB_MAX = -110.0, 0.0
-PEAK_AT = -6.0      # auto-scale: loudest band sits here
+DB_MIN, DB_MAX = -95.0, 0.0
+PEAK_AT = -4.0      # auto-scale: the loudest recent band sits here
+FPS = 60
+RISE, FALL = 0.75, 0.22         # share of the way moved per frame
+REF_FALL = 3.0 / FPS            # dB per frame: the scale follows slowly, so
+                                # quiet and loud moments still look different
 GRID_HZ = [100, 1000, 10000]
 
 
@@ -33,6 +36,7 @@ class SpectrumView(QtWidgets.QWidget):
         self._dry = None
         self._wet = None
         self._nb = 0
+        self._ref = None
 
     def set_data(self, dry, wet):
         """dry/wet: dB arrays over log-spaced bands (same length), or None."""
@@ -42,9 +46,14 @@ class SpectrumView(QtWidgets.QWidget):
             new = np.asarray(new, dtype=np.float32)
             if prev is None or prev.shape != new.shape:
                 return new
-            return prev * 0.7 + new * 0.3          # temporal smoothing
+            return prev + (new - prev) * np.where(new > prev, RISE, FALL)
         self._dry = smooth(self._dry, dry)
         self._wet = smooth(self._wet, wet)
+        peak = max((float(np.max(v)) for v in (self._dry, self._wet)
+                    if v is not None), default=None)
+        if peak is not None:
+            self._ref = (peak if self._ref is None
+                         else max(peak, self._ref - REF_FALL, -60.0))
         if self._wet is not None:
             self._nb = len(self._wet)
         elif self._dry is not None:
@@ -59,18 +68,11 @@ class SpectrumView(QtWidgets.QWidget):
         return np.sqrt(e[:-1] * e[1:])
 
     def _offset(self):
-        """Shift both curves so the peak sits at PEAK_AT. The SAME offset goes
+        """Shift both curves so the recent peak sits at PEAK_AT. The SAME offset goes
         to dry and wet, so the gap between them - the thing being looked at -
         is preserved exactly. Without this the loudest (bass) bands ran off the
         top of the range and looked like they were missing."""
-        peak = None
-        for v in (self._dry, self._wet):
-            if v is not None and len(v):
-                m = float(np.max(v))
-                peak = m if peak is None else max(peak, m)
-        if peak is None or not np.isfinite(peak):
-            return 0.0
-        return PEAK_AT - peak
+        return 0.0 if self._ref is None else PEAK_AT - self._ref
 
     def _pts(self, vals, r, offset=0.0):
         n = len(vals)
@@ -140,7 +142,8 @@ class SpectrumView(QtWidgets.QWidget):
 
         # legend
         p.setPen(QtGui.QColor(139, 148, 167))
-        p.drawText(r.left() + 6, r.top() + 14, t("spec.dry"))
+        right = QtCore.Qt.AlignRight | QtCore.Qt.AlignTop     # music slopes down there
+        p.drawText(r.adjusted(0, 4, -6, 0), right, t("spec.dry"))
         p.setPen(QtGui.QColor(77, 163, 255))
-        p.drawText(r.left() + 6, r.top() + 28, t("spec.wet"))
+        p.drawText(r.adjusted(0, 18, -6, 0), right, t("spec.wet"))
         p.end()

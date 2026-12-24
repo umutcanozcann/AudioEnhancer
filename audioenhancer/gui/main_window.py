@@ -22,9 +22,11 @@ from ..config import Config
 from ..dsp import default_presets
 from ..engine import Engine, probe_output_rate
 from ..toast import notify
+from . import icon
 from .i18n import t, set_lang, get_lang
 from .meters import LevelMeter
-from .spectrum import SpectrumView
+from .spectrum import FPS, SpectrumView
+from .toggle import Toggle
 
 
 # Buffer profiles: (out_latency_s, prefill_ms, proc_block). "safe" trades
@@ -34,6 +36,9 @@ BUFFER_PROFILES = {
     "normal": (0.08, 150, 1024),
     "safe":   (0.20, 400, 2048),
 }
+# Orchestra faders, in half dB; the lowest position switches the instrument off.
+STEMS = ("vocals", "drums", "bass", "other")
+STEM_MIN, STEM_MAX = -48, 12
 # Combo item sources: (i18n key, data). Display labels are translated on the
 # fly, so the UI can switch language live without losing the selected value.
 AI_QUALITY_ITEMS = [
@@ -80,22 +85,6 @@ BUFFER_ITEMS = [
 ]
 
 
-def _make_icon(active: bool) -> QtGui.QIcon:
-    pm = QtGui.QPixmap(32, 32)
-    pm.fill(QtCore.Qt.transparent)
-    p = QtGui.QPainter(pm)
-    p.setRenderHint(QtGui.QPainter.Antialiasing)
-    p.setBrush(QtGui.QColor(40, 200, 90) if active else QtGui.QColor(120, 120, 120))
-    p.setPen(QtCore.Qt.NoPen)
-    p.drawEllipse(4, 4, 24, 24)
-    p.setPen(QtGui.QPen(QtGui.QColor(20, 20, 20), 2))
-    for i, h in enumerate((8, 14, 20, 14, 8)):
-        x = 8 + i * 4
-        p.drawLine(x, 16 - h // 2, x, 16 + h // 2)
-    p.end()
-    return QtGui.QIcon(pm)
-
-
 class MainWindow(QtWidgets.QMainWindow):
     _update_found = QtCore.pyqtSignal(str, str)   # emitted from the check thread
 
@@ -111,7 +100,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         set_lang(getattr(cfg, "language", "tr") or "tr")
         self.setWindowTitle(t("win.title"))
-        self.setWindowIcon(_make_icon(False))
+        self._icons = {k: icon.icon(k) for k in icon.COLOURS}
+        self.setWindowIcon(self._icons["on"])
         # Widgets fire change signals while they are being filled. Saving then
         # would overwrite the stored settings with half-restored defaults.
         self._restoring = True
@@ -122,6 +112,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_output_enabled()
         self._restoring = False
 
+        self._spec_timer = QtCore.QTimer(self)
+        self._spec_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self._spec_timer.timeout.connect(self._tick_spectrum)
+        self._spec_timer.start(1000 // FPS)
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(40)  # ~25 Hz UI refresh
@@ -138,6 +132,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_ui(self):
         self._tl = []   # (widget, key) -> setText on retranslate
         self._tt = []   # (widget, key) -> setToolTip on retranslate
+        self._labels = {}       # widget -> its field label
         self._combo_items = []  # (combo, items) -> rebuild on retranslate
 
         w = QtWidgets.QWidget()
@@ -154,7 +149,10 @@ class MainWindow(QtWidgets.QMainWindow):
         hlay.setSpacing(14)
 
         logo = QtWidgets.QLabel()
-        logo.setPixmap(self._make_logo())
+        ratio = self.devicePixelRatioF()
+        pm = icon.pixmap(round(46 * ratio))
+        pm.setDevicePixelRatio(ratio)
+        logo.setPixmap(pm)
         logo.setFixedSize(46, 46)
         hlay.addWidget(logo)
 
@@ -204,7 +202,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # ---------------- body (two columns) ----------------
         body = QtWidgets.QWidget()
         blay = QtWidgets.QHBoxLayout(body)
-        blay.setContentsMargins(18, 16, 18, 18)
+        blay.setContentsMargins(18, 16, 18, 14)
         blay.setSpacing(16)
         left = QtWidgets.QVBoxLayout(); left.setSpacing(14)
         right = QtWidgets.QVBoxLayout(); right.setSpacing(14)
@@ -227,7 +225,19 @@ class MainWindow(QtWidgets.QMainWindow):
                 lb.setObjectName("fieldLabel")
                 self._tl.append((lb, label_key))
                 v.addWidget(lb)
+                self._labels[widget] = lb
             v.addWidget(widget)
+
+        def pair(v, *fields):
+            """Two fields side by side."""
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(12)
+            for label_key, widget in fields:
+                col = QtWidgets.QVBoxLayout()
+                col.setSpacing(10)
+                field(col, label_key, widget)
+                row.addLayout(col, 1)
+            v.addLayout(row)
 
         # ----- widgets -----
         self.cbo_source = QtWidgets.QComboBox()
@@ -235,7 +245,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_backend = QtWidgets.QComboBox()
         self.cbo_preset = QtWidgets.QComboBox()
         self.cbo_preset.addItems(list(self.presets.keys()))
-        self.chk_excl = QtWidgets.QCheckBox(t("chk.exclusive"))
+        self.chk_excl = Toggle(t("chk.exclusive"))
         self.chk_excl.setChecked(True)
         self._tl.append((self.chk_excl, "chk.exclusive"))
 
@@ -270,11 +280,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self._tt.append((self.cbo_apollo_model, "tip.apollo_model"))
         self.cbo_apollo_model.setToolTip(t("tip.apollo_model"))
 
-        self.chk_polish = QtWidgets.QCheckBox(t("chk.polish"))
+        self.chk_polish = Toggle(t("chk.polish"))
         self.chk_polish.setChecked(True)
         self._tl.append((self.chk_polish, "chk.polish"))
 
-        self.chk_delim = QtWidgets.QCheckBox(
+        self.chk_forward = Toggle(t("chk.forward"))
+        self.chk_forward.setToolTip(t("tip.forward"))
+        self._tl.append((self.chk_forward, "chk.forward"))
+        self._tt.append((self.chk_forward, "tip.forward"))
+        if not apollo_installed(variant="original"):
+            self.chk_forward.setEnabled(False)
+
+        self.chk_delim = Toggle(
             t("chk.delim") if delimiter_installed() else t("chk.delim.nomodel"))
         self.chk_delim.setToolTip(t("tip.delim"))
         self._tt.append((self.chk_delim, "tip.delim"))
@@ -289,6 +306,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._fill_combo(self.cbo_rate, OUT_RATE_ITEMS)
 
         btn_refresh = QtWidgets.QPushButton(t("btn.refresh"))
+        self._tl.append((btn_refresh, "btn.refresh"))
         btn_refresh.clicked.connect(self._refresh_devices)
         src_row = QtWidgets.QHBoxLayout()
         src_row.setSpacing(8)
@@ -310,16 +328,15 @@ class MainWindow(QtWidgets.QMainWindow):
         f, v = card("card.routing")
         field(v, "f.source", self._wrap(src_row))
         field(v, "f.output", self.cbo_output)
-        field(v, "f.out_rate", self.cbo_rate)
-        field(v, "f.buffer", self.cbo_buffer)
+        pair(v, ("f.out_rate", self.cbo_rate), ("f.buffer", self.cbo_buffer))
         v.addWidget(self.chk_excl)
         left.addWidget(f)
 
         # ----- processing card -----
         f, v = card("card.processing")
         field(v, "f.backend", self.cbo_backend)
-        field(v, "f.preset", self.cbo_preset)
-        field(v, "f.ai_effect", self.spin_ai_gain)
+        pair(v, ("f.preset", self.cbo_preset), ("f.ai_effect", self.spin_ai_gain))
+        v.addWidget(self.chk_forward)
         v.addWidget(self.chk_polish)
         v.addWidget(self.chk_delim)
         left.addWidget(f)
@@ -331,11 +348,6 @@ class MainWindow(QtWidgets.QMainWindow):
         v.addWidget(self.meter_out)
         right.addWidget(f)
 
-        # ----- spectrum card -----
-        f, v = card("card.spectrum")
-        v.addWidget(self.spectrum)
-        right.addWidget(f)
-
         # ----- AI / advanced card -----
         f, v = card("card.ai")
         field(v, "f.ai_quality", self.cbo_ai_quality)
@@ -344,13 +356,67 @@ class MainWindow(QtWidgets.QMainWindow):
         field(v, "f.apollo_profile", self.cbo_apollo)
         field(v, "f.apollo_model", self.cbo_apollo_model)
         right.addWidget(f)
+        self.card_ai = f
+
+        # ----- instruments card (Orchestra) -----
+        f, v = card("card.stems")
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        grid.setColumnStretch(1, 1)
+        self._faders = {}
+        for row, name in enumerate(STEMS):
+            lb = QtWidgets.QLabel(t("stem." + name))
+            lb.setObjectName("fieldLabel")
+            self._tl.append((lb, "stem." + name))
+            sl = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+            sl.setRange(STEM_MIN, STEM_MAX)
+            sl.setPageStep(4)
+            sl.setAccessibleName(name)
+            sl.setToolTip(t("tip.stems"))
+            self._tt.append((sl, "tip.stems"))
+            val = QtWidgets.QLabel()
+            val.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            val.setFixedWidth(62)
+            grid.addWidget(lb, row, 0)
+            grid.addWidget(sl, row, 1)
+            grid.addWidget(val, row, 2)
+            self._faders[name] = (sl, val)
+            sl.valueChanged.connect(self._on_fader)
+        v.addLayout(grid)
+        self.btn_stem_reset = QtWidgets.QPushButton(t("stem.reset"))
+        self._tl.append((self.btn_stem_reset, "stem.reset"))
+        self.btn_stem_reset.clicked.connect(self._reset_faders)
+        v.addWidget(self.btn_stem_reset, 0, QtCore.Qt.AlignRight)
+        self._fader_save = QtCore.QTimer(self)      # one write per drag
+        self._fader_save.setSingleShot(True)
+        self._fader_save.setInterval(400)
+        self._fader_save.timeout.connect(self._save_cfg)
+        right.addWidget(f)
+        self.card_stems = f
 
         right.addWidget(self.lbl_status)
         right.addStretch(1)
 
         blay.addLayout(left, 5)
         blay.addLayout(right, 4)
-        outer.addWidget(body, 1)
+        # On a small screen the body scrolls; its fields are never squeezed.
+        self._body = body
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        self._scroll = scroll
+        outer.addWidget(scroll, 3)
+
+        # ----- spectrum: full width, always in view -----
+        f, v = card("card.spectrum")
+        v.addWidget(self.spectrum)
+        foot = QtWidgets.QVBoxLayout()
+        foot.setContentsMargins(18, 0, 18, 18)
+        foot.addWidget(f)
+        outer.addLayout(foot, 1)
 
         # ---------------- signals ----------------
         self.cbo_preset.currentTextChanged.connect(self._on_preset_changed)
@@ -359,6 +425,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_rate.currentIndexChanged.connect(self._on_buffer_changed)
         self.cbo_ai_quality.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.chk_polish.stateChanged.connect(self._on_ai_setting_changed)
+        self.chk_forward.stateChanged.connect(self._on_ai_setting_changed)
         self.chk_delim.stateChanged.connect(self._on_delim_changed)
         self.cbo_apollo.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.cbo_apollo_model.currentIndexChanged.connect(self._on_ai_setting_changed)
@@ -374,10 +441,15 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QShortcut(QtGui.QKeySequence("B"), self,
                             activated=self.btn_bypass.toggle)
         self.setWindowTitle(t("win.title"))
-        self.resize(980, 780)
+        self._fit_window(1035, 930)
 
     # ------------------------------------------------------------------ #
     # i18n helpers
+    def _fit_window(self, w: int, h: int):
+        self._scroll.setMinimumWidth(self._body.minimumSizeHint().width() + 12)
+        room = QtWidgets.QApplication.primaryScreen().availableGeometry()
+        self.resize(min(w, room.width() - 20), min(h, room.height() - 50))
+
     def _fill_combo(self, combo, items):
         """Rebuild a combo from (key, data) items, preserving the selection."""
         cur = combo.currentData()
@@ -417,6 +489,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._retranslate()
         self._save_cfg()
 
+    def _on_fader(self, *_a):
+        """Instrument levels are mixed at the DAC, so they are heard at once."""
+        gains = {}
+        for name, (sl, val) in self._faders.items():
+            off = sl.value() == STEM_MIN
+            db = sl.value() / 2.0
+            gains[name] = 0.0 if off else 10.0 ** (db / 20.0)
+            val.setText(t("stem.off") if off else f"{db:+.1f} dB" if db else "0 dB")
+        self.engine.set_levels(gains)
+        self._fader_save.start()
+
+    def _reset_faders(self):
+        for sl, _val in self._faders.values():
+            sl.setValue(0)
+
     def _on_setting_changed(self, *_a):
         """Any on-screen setting persists immediately (survives restart)."""
         self._update_output_enabled()
@@ -434,6 +521,8 @@ class MainWindow(QtWidgets.QMainWindow):
             wd.setText(t(key))
         for wd, key in self._tt:
             wd.setToolTip(t(key))
+        if hasattr(self, "_faders"):
+            self._on_fader()
         # de-limiter checkbox has a distinct 'model missing' label
         if hasattr(self, "chk_delim"):
             self.chk_delim.setText(
@@ -464,29 +553,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "spectrum"):
             self.spectrum.update()
 
-    @staticmethod
-    def _make_logo():
-        pm = QtGui.QPixmap(46, 46)
-        pm.fill(QtCore.Qt.transparent)
-        p = QtGui.QPainter(pm)
-        p.setRenderHint(QtGui.QPainter.Antialiasing)
-        p.setPen(QtGui.QPen(QtGui.QColor(29, 58, 106), 1))
-        p.setBrush(QtGui.QColor(18, 42, 74))
-        p.drawRoundedRect(QtCore.QRect(1, 1, 44, 44), 12, 12)
-        p.setPen(QtGui.QPen(QtGui.QColor(77, 163, 255), 2.4,
-                            QtCore.Qt.SolidLine, QtCore.Qt.RoundCap,
-                            QtCore.Qt.RoundJoin))
-        pts = [(8, 23), (13, 23), (16, 14), (20, 32), (24, 18), (27, 26),
-               (31, 23), (38, 23)]
-        path = QtGui.QPainterPath()
-        path.moveTo(*pts[0])
-        for x, y in pts[1:]:
-            path.lineTo(x, y)
-        p.drawPath(path)
-        p.end()
-        return pm
-
     def _set_run_state(self, running: bool, bypass: bool = False):
+        if hasattr(self, "tray"):
+            self.tray.setIcon(self._icons["off" if not running else
+                                          "bypass" if bypass else "on"])
         if not hasattr(self, "lbl_run"):
             return
         if not running:
@@ -640,6 +710,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if qi >= 0:
             self.cbo_ai_quality.setCurrentIndex(qi)
         self.chk_polish.setChecked(self.cfg.ai_polish)
+        self.chk_forward.setChecked(self.cfg.orchestra_forward
+                                    and self.chk_forward.isEnabled())
+        for name, (sl, _val) in self._faders.items():
+            try:
+                sl.setValue(round(2 * float(self.cfg.stem_levels.get(name, 0.0))))
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                sl.setValue(0)
+        self._on_fader()
         self.chk_delim.blockSignals(True)
         self.chk_delim.setChecked(bool(self.cfg.delimiter) and self.chk_delim.isEnabled())
         self.chk_delim.blockSignals(False)
@@ -702,7 +780,8 @@ class MainWindow(QtWidgets.QMainWindow):
                                     channels=self.cfg.channels,
                                     blend=min(1.0, self.spin_ai_gain.value()),
                                     polish=self.chk_polish.isChecked(),
-                                    pace=0.9)
+                                    pace=0.9,
+                                    forward=self.chk_forward.isChecked())
         if self.cbo_backend.currentData() == "apollo":
             self._set_status(t("st.loading_apollo"))
             QtWidgets.QApplication.processEvents()
@@ -782,6 +861,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # of bursts, otherwise a big window overflows it and drops audio.
             lat_s = backend.latency_ms / 1000.0
             ring_seconds = prefill / 1000.0 + 1.5 * lat_s + 1.0
+        self.engine.set_bypass(self.btn_bypass.isChecked())
         try:
             self.engine.start(source, output, backend,
                               out_rate=self._run_rate,
@@ -793,13 +873,9 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:
             self._set_status(t("st.failed", err=e))
             return
-        backend.set_bypass(self.btn_bypass.isChecked())
         self.engine.stats.extra["backend_latency_ms"] = backend.latency_ms
         self.btn_toggle.setText(t("btn.stop"))
         self._set_run_state(True, self.btn_bypass.isChecked())
-        self.setWindowIcon(_make_icon(True))
-        if hasattr(self, "tray"):
-            self.tray.setIcon(_make_icon(True))
         self._save_cfg()
         notify("AudioEnhancer", t("notify.started"))
 
@@ -866,9 +942,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.engine.stop()
         self.btn_toggle.setText(t("btn.start"))
         self._set_run_state(False)
-        self.setWindowIcon(_make_icon(False))
-        if hasattr(self, "tray"):
-            self.tray.setIcon(_make_icon(False))
 
     def _style_bypass(self, on: bool):
         self.btn_bypass.setStyleSheet(
@@ -879,9 +952,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_bypass(self, on: bool):
         self._style_bypass(on)
         self._set_run_state(self.engine.is_running(), on)
-        be = getattr(self.engine, "_backend", None)
-        if be is not None:
-            be.set_bypass(on)
+        self.engine.set_bypass(on)
 
     def _on_preset_changed(self, _name):
         if self.engine.is_running():
@@ -943,6 +1014,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_ai_quality.setEnabled(is_ai)
         self.cbo_ai_mode.setEnabled(is_ai)
         self._update_bright_enabled()
+        # Show only what the chosen engine uses.
+        for combo, show in ((self.cbo_ai_quality, is_ai), (self.cbo_ai_mode, is_ai),
+                            (self.cbo_ai_bright, is_ai), (self.cbo_apollo, is_ap),
+                            (self.cbo_apollo_model, is_ap)):
+            combo.setVisible(show)
+            self._labels[combo].setVisible(show)
+        self.card_ai.setVisible(is_ai or is_ap)
+        self.chk_forward.setVisible(which == "orchestra")
+        self.card_stems.setVisible(which == "orchestra")
         self.cbo_apollo.setEnabled(is_ap)
         self.cbo_apollo_model.setEnabled(is_ap)
         is_mix = is_ap or which == "orchestra"      # AI effect = dry/wet
@@ -967,11 +1047,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._save_cfg()
 
     # ------------------------------------------------------------------ #
+    def _tick_spectrum(self):
+        if self.engine.is_running() and self.isVisible() and not self.isMinimized():
+            self.spectrum.set_data(*self.engine.spectrum())
+
     def _tick(self):
         s = self.engine.stats
         self.meter_in.set_level(s.input_peak)
         self.meter_out.set_level(s.output_peak)
-        self.spectrum.set_data(s.spec_dry, s.spec_wet)
         if self.engine.is_running():
             rate_ok = s.out_rate_actual == s.out_rate_req
             rate = f"{s.out_rate_actual} Hz" + ("" if rate_ok else " " + t("st.rate_req", req=s.out_rate_req))
@@ -1061,6 +1144,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cfg.ai_quality = self.cbo_ai_quality.currentData() or "standard"
         self.cfg.ai_polish = self.chk_polish.isChecked()
         self.cfg.delimiter = self.chk_delim.isChecked()
+        self.cfg.stem_levels = {n: sl.value() / 2.0
+                                for n, (sl, _v) in self._faders.items()}
+        self.cfg.orchestra_forward = self.chk_forward.isChecked()
         self.cfg.ai_mode_key = self.cbo_ai_mode.currentData() or "top15"
         self.cfg.ai_gain = self.spin_ai_gain.value()
         self.cfg.ai_brightness = self.cbo_ai_bright.currentData() or "half"
@@ -1072,7 +1158,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------------ #
     def _build_tray(self):
-        self.tray = QtWidgets.QSystemTrayIcon(_make_icon(False), self)
+        self.tray = QtWidgets.QSystemTrayIcon(self._icons["off"], self)
         self.tray.setToolTip("AudioEnhancer")
         menu = QtWidgets.QMenu()
         self.act_toggle = menu.addAction(t("tray.toggle"))

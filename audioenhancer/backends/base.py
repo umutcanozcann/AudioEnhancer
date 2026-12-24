@@ -25,12 +25,11 @@ class EnhancerBackend:
     name: str = "base"
     out_rate: int = 96000
     bypass: bool = False
+    stems: tuple = ()           # names of the parts ``render_stems`` returns
 
     def set_bypass(self, on: bool) -> None:
-        """A/B switch. Backends keep their wet path running while bypassed so
-        the dry signal stays sample-aligned and the toggle is instant in both
-        directions - otherwise the A/B would jump in time by the model's
-        latency and take a whole buffer to be heard."""
+        """What ``process`` returns. Live playback does not use this: the engine
+        buffers both signals of ``render`` and switches at the DAC."""
         self.bypass = bool(on)
 
     def is_available(self) -> bool:
@@ -47,8 +46,24 @@ class EnhancerBackend:
     def set_preset(self, preset) -> None:
         pass
 
-    def process(self, block: np.ndarray) -> np.ndarray:
+    def render(self, block: np.ndarray, ref: np.ndarray | None = None):
+        """Like ``process``, but returns ``(wet, dry)``: the enhanced signal and
+        the original, equally long and sample-aligned, both at ``out_rate``.
+
+        ``ref`` is the original to use for ``dry`` when ``block`` was already
+        altered by a stage in front (same length). Pass it always or never.
+        """
         raise NotImplementedError
+
+    def render_stems(self, block: np.ndarray, ref: np.ndarray | None = None):
+        """``(mix, dry, stems)`` for a backend that lists ``stems``: ``mix`` as
+        ``wet`` but before the safety limiter, ``stems`` as two channels per
+        name. The engine mixes them at the DAC, so a level change is instant."""
+        raise NotImplementedError
+
+    def process(self, block: np.ndarray) -> np.ndarray:
+        wet, dry = self.render(block)
+        return dry if self.bypass else wet
 
     def close(self) -> None:
         pass

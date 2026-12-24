@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 
 def _config_dir() -> str:
@@ -37,6 +37,8 @@ class Config:
     apollo_profile: str = "balanced"   # fast | balanced | best
     apollo_variant: str = "finetuned"  # finetuned | original
     ai_polish: bool = True        # gentle air/warmth/width on top of the AI
+    orchestra_forward: bool = False   # Orchestra: Apollo on the mids, instruments lifted
+    stem_levels: dict = field(default_factory=dict)   # Orchestra: {instrument: dB}
     delimiter: bool = False       # De-limiter pre-stage (restore squashed dynamics)
     check_updates: bool = True    # look for a newer release at start-up
     skip_version: str = ""        # release the user chose not to be told about

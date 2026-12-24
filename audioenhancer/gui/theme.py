@@ -116,6 +116,7 @@ QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {{
     border: 1px solid {LINE};
     border-radius: 10px;
     padding: 8px 12px;
+    min-height: 18px;       /* never squeezed below one line of text */
     selection-background-color: {ACC};
     selection-color: #04101f;
 }}
@@ -164,6 +165,17 @@ QDoubleSpinBox::down-arrow, QSpinBox::down-arrow {{
     width: 0; height: 0;
 }}
 
+/* ---------- sliders ---------- */
+QSlider {{ background: transparent; min-height: 22px; }}
+QSlider::groove:horizontal {{
+    height: 4px; border-radius: 2px; background: {LINE};
+}}
+QSlider::sub-page:horizontal {{ background: {ACC}; border-radius: 2px; }}
+QSlider::handle:horizontal {{
+    background: {TEXT}; width: 16px; margin: -6px 0; border-radius: 8px;
+}}
+QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {ACC}; }}
+
 /* ---------- buttons ---------- */
 QPushButton {{
     background: {PANEL2};
@@ -206,38 +218,6 @@ QPushButton:disabled {{
     border: 1px solid #a8620f;
 }}
 
-/* ---------- checkboxes (used as toggles) ---------- */
-QCheckBox {{
-    spacing: 10px;
-    color: {TEXT};
-}}
-QCheckBox::indicator {{
-    width: 40px;
-    height: 22px;
-    border-radius: 11px;
-    background: #2a3550;
-    border: 1px solid {LINE};
-}}
-QCheckBox::indicator:checked {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #4da3ff, stop:1 #2f7fe0);
-    border-color: #4da3ff;
-}}
-QCheckBox::indicator::handle {{
-    width: 16px;
-    height: 16px;
-    border-radius: 8px;
-    background: #8b94a7;
-    margin: 2px;
-}}
-QCheckBox::indicator:checked::handle {{
-    background: #04101f;
-    margin-left: 20px;
-}}
-QCheckBox:disabled {{
-    color: {DIM};
-}}
-
 /* ---------- status box ---------- */
 #statusBox {{
     background: #0d1320;
@@ -264,6 +244,9 @@ QScrollBar::handle:vertical:hover {{
 }}
 QScrollBar::add-line, QScrollBar::sub-line {{
     height: 0;
+}}
+QScrollBar::add-page, QScrollBar::sub-page {{
+    background: none;
 }}
 QToolTip {{
     background: {PANEL2};
