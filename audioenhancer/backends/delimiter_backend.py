@@ -180,6 +180,14 @@ class DeLimiterStage(EnhancerBackend):
     def render(self, block: np.ndarray, ref: np.ndarray | None = None):
         return self.inner.render(*self._stage(block))
 
+    @property
+    def slots(self) -> int:
+        return getattr(self.inner, "slots", 0)
+
+    @property
+    def slot_events(self):
+        return getattr(self.inner, "slot_events", ())
+
     def render_stems(self, block: np.ndarray, ref: np.ndarray | None = None):
         return self.inner.render_stems(*self._stage(block))
 

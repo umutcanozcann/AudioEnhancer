@@ -44,6 +44,18 @@ This file lists every component, its license, and its source.
 
 ---
 
+## 1b · Third-party source code inside this repository
+
+| Files | From | License |
+|---|---|---|
+| `audioenhancer/backends/mega53_net/attend.py`, `bs_roformer.py` | [ZFTurbo/Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) (`models/bs_roformer/`), the network of the MVSep Mega 53 model. Changed: imports, so it loads as a package, and the `beartype` decorator replaced by a no-op. | **MIT**, © 2024 Roman Solovyev (ZFTurbo); text in `mega53_net/LICENSE` |
+| `audioenhancer/backends/mega53_net/rotary.py` | [rotary-embedding-torch](https://github.com/lucidrains/rotary-embedding-torch) 0.8.9, unchanged | **MIT**, © 2021 Phil Wang; text in `mega53_net/LICENSE-rotary-embedding-torch` |
+| `audioenhancer/backends/mega53_net/config.py` | Values of `mvsep_mega_model_bs_roformer_53_stems.yaml` from release v1.0.21 of the first repository | **MIT**, as above |
+
+These files keep their MIT license inside this AGPL-3.0 project.
+
+---
+
 ## 2 · AI models (downloaded on first run — NOT bundled)
 
 | Model | Used for | Source | License |
@@ -52,8 +64,9 @@ This file lists every component, its license, and its source.
 | **Apollo** | Music restoration (lossy-codec repair); also the optional "Instruments up front" step of Orchestra mode | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) · [HF JusperLee/Apollo](https://huggingface.co/JusperLee/Apollo) | **CC BY-SA 4.0** (attribution + share-alike) |
 | **De-Limiter** | De-limiting / dynamics recovery | [jeonchangbin49/De-limiter](https://github.com/jeonchangbin49/De-limiter) | **MIT** |
 | **Demucs** `htdemucs_ft` — *code* (package `demucs` 4.1.0) | Orchestra mode: splitting the music into instruments | [adefossez/demucs](https://github.com/adefossez/demucs) · [PyPI](https://pypi.org/project/demucs/) | **MIT**, © Meta Platforms, Inc. and affiliates |
-| **Demucs** `htdemucs_ft` — *pretrained weights* | same | `dl.fbaipublicfiles.com/demucs` (Meta) | ⚠️ **Not MIT; no license granted.** The author: "not covered by the MIT license, and are provided only for scientific purposes" ([issue 327](https://github.com/facebookresearch/demucs/issues/327#issuecomment-1134828611)). Trained on [MUSDB18-HQ](https://zenodo.org/records/3338373) (non-commercial) and 800 further songs. **Do not use commercially.** |
+| **Demucs** `htdemucs_ft` — *pretrained weights* | same | `dl.fbaipublicfiles.com/demucs` (Meta) | ⚠️ **Not MIT; no license granted.** The author: "not covered by the MIT license, and are provided only for scientific purposes" ([issue 327](https://github.com/facebookresearch/demucs/issues/327#issuecomment-1134828611)); since October 2026 his [README](https://github.com/adefossez/demucs#license) calls the license of the weights "not clear" and says he cannot grant one. Trained on [MUSDB18-HQ](https://zenodo.org/records/3338373) (non-commercial) and 800 further songs. **Do not use commercially.** |
 | **julius** 0.2.8 (used by Demucs) | Orchestra mode | [adefossez/julius](https://github.com/adefossez/julius) · [PyPI](https://pypi.org/project/julius/) | **MIT** |
+| **MVSep Mega 53** (BS-RoFormer, 53 instruments) — *pretrained weights* | Orchestra mode, optional live mixer: finding the single instruments | [ZFTurbo/Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training), release [v1.0.21](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) | **MIT**, © Roman Solovyev (ZFTurbo). The author confirmed MIT for these weights in [issue 245](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/245); he adds that he does not hold the copyright to all of the audio the model was trained on and gives no guarantee about it. **Not bundled and not hosted here:** the app downloads the file (1.37 GB, pinned by SHA-256) from the author's GitHub release only after asking. |
 
 ---
 

@@ -9,8 +9,9 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .. import __version__, audio_devices as devs, updates
 from ..backends import AIBackend, ApolloBackend, DSPBackend, OrchestraBackend
-from ..backends import orchestra_install
+from ..backends import mega_install, orchestra_install
 from ..backends.apollo_model import is_installed as apollo_installed
+from ..backends.mega_split import FAMILIES, INSTRUMENTS, is_installed as mixer_installed
 try:  # De-limiter needs the AI stack (torch); absent in the DSP-only build
     from ..backends.delimiter_backend import DeLimiterStage
     from ..backends.delimiter_model import is_installed as delimiter_installed
@@ -25,6 +26,7 @@ from ..toast import notify
 from . import icon
 from .i18n import t, set_lang, get_lang
 from .meters import LevelMeter
+from .mixer import MixerWindow
 from .spectrum import FPS, SpectrumView
 from .toggle import Toggle
 
@@ -86,7 +88,8 @@ BUFFER_ITEMS = [
 
 
 class MainWindow(QtWidgets.QMainWindow):
-    _update_found = QtCore.pyqtSignal(str, str)   # emitted from the check thread
+    _update_found = QtCore.pyqtSignal(str, str, str)   # emitted from the check thread
+    _models_found = QtCore.pyqtSignal(list)       # same, for the AI models
 
     def __init__(self, cfg: Config):
         super().__init__()
@@ -124,7 +127,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_found.connect(self._show_update)
         if cfg.check_updates:
             QtCore.QTimer.singleShot(1500, lambda: updates.check_async(
-                __version__, cfg.skip_version, self._update_found.emit))
+                __version__, cfg.skip_version, self._update_found.emit, get_lang()))
+            self._models_found.connect(self._show_model_updates)
+            QtCore.QTimer.singleShot(2500, lambda: updates.check_models_async(
+                cfg.skip_models, self._models_found.emit))
         if cfg.autostart:
             QtCore.QTimer.singleShot(300, self._start)
 
@@ -291,6 +297,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if not apollo_installed(variant="original"):
             self.chk_forward.setEnabled(False)
 
+        self.chk_split = Toggle(t("chk.split"))     # its model is fetched on first use
+        self.chk_split.setToolTip(t("tip.split"))
+        self._tl.append((self.chk_split, "chk.split"))
+        self._tt.append((self.chk_split, "tip.split"))
+
         self.chk_delim = Toggle(
             t("chk.delim") if delimiter_installed() else t("chk.delim.nomodel"))
         self.chk_delim.setToolTip(t("tip.delim"))
@@ -337,6 +348,7 @@ class MainWindow(QtWidgets.QMainWindow):
         field(v, "f.backend", self.cbo_backend)
         pair(v, ("f.preset", self.cbo_preset), ("f.ai_effect", self.spin_ai_gain))
         v.addWidget(self.chk_forward)
+        v.addWidget(self.chk_split)
         v.addWidget(self.chk_polish)
         v.addWidget(self.chk_delim)
         left.addWidget(f)
@@ -365,6 +377,9 @@ class MainWindow(QtWidgets.QMainWindow):
         grid.setVerticalSpacing(8)
         grid.setColumnStretch(1, 1)
         self._faders = {}
+        self._lv = {}               # instrument -> fader position, in half dB
+        self._flags = {"solo": set(), "mute": set()}
+        self._mixer = None
         for row, name in enumerate(STEMS):
             lb = QtWidgets.QLabel(t("stem." + name))
             lb.setObjectName("fieldLabel")
@@ -387,7 +402,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_stem_reset = QtWidgets.QPushButton(t("stem.reset"))
         self._tl.append((self.btn_stem_reset, "stem.reset"))
         self.btn_stem_reset.clicked.connect(self._reset_faders)
-        v.addWidget(self.btn_stem_reset, 0, QtCore.Qt.AlignRight)
+        self.btn_mixer = QtWidgets.QPushButton(t("btn.mixer"))
+        self._tl.append((self.btn_mixer, "btn.mixer"))
+        self.btn_mixer.clicked.connect(self._open_mixer)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self.btn_mixer)
+        row.addStretch(1)
+        row.addWidget(self.btn_stem_reset)
+        v.addLayout(row)
         self._fader_save = QtCore.QTimer(self)      # one write per drag
         self._fader_save.setSingleShot(True)
         self._fader_save.setInterval(400)
@@ -426,6 +448,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_ai_quality.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.chk_polish.stateChanged.connect(self._on_ai_setting_changed)
         self.chk_forward.stateChanged.connect(self._on_ai_setting_changed)
+        self.chk_split.stateChanged.connect(self._on_ai_setting_changed)
         self.chk_delim.stateChanged.connect(self._on_delim_changed)
         self.cbo_apollo.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.cbo_apollo_model.currentIndexChanged.connect(self._on_ai_setting_changed)
@@ -441,7 +464,7 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QShortcut(QtGui.QKeySequence("B"), self,
                             activated=self.btn_bypass.toggle)
         self.setWindowTitle(t("win.title"))
-        self._fit_window(1035, 930)
+        self._fit_window(1035, 976)
 
     # ------------------------------------------------------------------ #
     # i18n helpers
@@ -491,18 +514,85 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_fader(self, *_a):
         """Instrument levels are mixed at the DAC, so they are heard at once."""
-        gains = {}
         for name, (sl, val) in self._faders.items():
+            self._lv[name] = sl.value()
             off = sl.value() == STEM_MIN
             db = sl.value() / 2.0
-            gains[name] = 0.0 if off else 10.0 ** (db / 20.0)
             val.setText(t("stem.off") if off else f"{db:+.1f} dB" if db else "0 dB")
-        self.engine.set_levels(gains)
+        if self._mixer is not None:
+            self._mixer.sync()
+        self._apply_levels()
         self._fader_save.start()
 
     def _reset_faders(self):
         for sl, _val in self._faders.values():
             sl.setValue(0)
+
+    # ---- shared with the mixer window ----
+    def levels(self) -> dict:
+        return self._lv
+
+    def flags(self, kind: str) -> set:
+        return self._flags[kind]
+
+    def set_level(self, name: str, value: int):
+        """A mixer fader moved. 'other' of the card is the whole group."""
+        self._lv[name] = int(value)
+        if name in self._faders and name != "other":
+            self._faders[name][0].setValue(int(value))      # -> _on_fader
+            return
+        self._apply_levels()
+        self._fader_save.start()
+
+    def set_flag(self, kind: str, name: str, on: bool):
+        (self._flags[kind].add if on else self._flags[kind].discard)(name)
+        self._apply_levels()
+
+    def reset_levels(self):
+        self._lv = {n: 0 for n in self._lv}
+        for kind in self._flags:
+            self._flags[kind].clear()
+        self._reset_faders()
+        self._on_fader()
+
+    def _apply_levels(self):
+        """Fader positions -> gains at the DAC. 'other' moves every instrument
+        that is not vocals, drums or bass; solo silences all that is unmarked."""
+        def lin(name):
+            v = self._lv.get(name, 0)
+            return 0.0 if v <= STEM_MIN else 10.0 ** (v / 40.0)
+        solo, mute = self._flags["solo"], self._flags["mute"]
+        group = lin("other")
+
+        def gain(name, grouped, parent=None):
+            names = {name, parent} - {None}
+            if names & mute or (solo and not names & solo):
+                return 0.0
+            g = lin(name) * (lin(parent) if parent else 1.0)
+            return g * (group if grouped else 1.0)
+        gains = {n: gain(n, False) for n in ("vocals", "drums", "bass")}
+        if not (self.chk_split.isChecked() and mixer_installed()):
+            # No instrument finder: 'other' is one part, as it always was. What
+            # was set for single instruments must not change this sound.
+            gains["other"] = gain("other", False)
+            self.engine.set_levels(gains)
+            return
+        gains["other"] = gain("rest", True)
+        family = {m: f for f, ms in FAMILIES.items() for m in ms}
+        touched = self._lv.keys() | solo | mute
+        for n in INSTRUMENTS:
+            # The model shows a family or its members, whichever it can tell
+            # apart, so a member also obeys what was set for its family.
+            if n in touched or family.get(n) in touched:
+                gains[n] = gain(n, True, family.get(n))
+        self.engine.set_levels(gains, 0.0 if solo else group)
+
+    def _open_mixer(self):
+        if self._mixer is None:
+            self._mixer = MixerWindow(self, STEM_MIN, STEM_MAX)
+        self._mixer.show()
+        self._mixer.raise_()
+        self._mixer.activateWindow()
 
     def _on_setting_changed(self, *_a):
         """Any on-screen setting persists immediately (survives restart)."""
@@ -523,6 +613,8 @@ class MainWindow(QtWidgets.QMainWindow):
             wd.setToolTip(t(key))
         if hasattr(self, "_faders"):
             self._on_fader()
+        if getattr(self, "_mixer", None) is not None:
+            self._mixer.retranslate()
         # de-limiter checkbox has a distinct 'model missing' label
         if hasattr(self, "chk_delim"):
             self.chk_delim.setText(
@@ -712,9 +804,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_polish.setChecked(self.cfg.ai_polish)
         self.chk_forward.setChecked(self.cfg.orchestra_forward
                                     and self.chk_forward.isEnabled())
+        self.chk_split.setChecked(bool(self.cfg.orchestra_split))
+        saved = self.cfg.stem_levels if isinstance(self.cfg.stem_levels, dict) else {}
+        for name in INSTRUMENTS + ("rest",):
+            try:
+                v = round(2 * float(saved.get(name, 0.0)))
+            except (TypeError, ValueError, OverflowError):
+                v = 0
+            if v:
+                self._lv[name] = max(STEM_MIN, min(STEM_MAX, v))
         for name, (sl, _val) in self._faders.items():
             try:
-                sl.setValue(round(2 * float(self.cfg.stem_levels.get(name, 0.0))))
+                sl.setValue(round(2 * float(saved.get(name, 0.0))))
             except (AttributeError, TypeError, ValueError, OverflowError):
                 sl.setValue(0)
         self._on_fader()
@@ -781,7 +882,8 @@ class MainWindow(QtWidgets.QMainWindow):
                                     blend=min(1.0, self.spin_ai_gain.value()),
                                     polish=self.chk_polish.isChecked(),
                                     pace=0.9,
-                                    forward=self.chk_forward.isChecked())
+                                    forward=self.chk_forward.isChecked(),
+                                    split=self.chk_split.isChecked())
         if self.cbo_backend.currentData() == "apollo":
             self._set_status(t("st.loading_apollo"))
             QtWidgets.QApplication.processEvents()
@@ -833,6 +935,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 and not OrchestraBackend(in_rate=48000, lazy=True).can_install()
                 and not self._install_orchestra()):
             return
+        if (self.cbo_backend.currentData() == "orchestra"
+                and self.chk_split.isChecked() and not mixer_installed()
+                and not self._install_mixer()):
+            # Orchestra works without it: go on, with the mixer switched off.
+            self.chk_split.blockSignals(True)
+            self.chk_split.setChecked(False)
+            self.chk_split.blockSignals(False)
+            self._apply_levels()
         # Ask the DAC what it really runs at before building the backend: the
         # whole chain has to produce audio at that rate.
         self._set_status(t("st.probe"))
@@ -890,22 +1000,52 @@ class MainWindow(QtWidgets.QMainWindow):
             self._set_status(t("orc.no_gpu"))
             return False
         size = round(orchestra_install.TOTAL_BYTES / 1e6)
+        if not self._ask_download(
+                OrchestraBackend.name,
+                t("orc.notice", mb=size, url=orchestra_install.LICENSE_URL),
+                t("orc.accept"), t("orc.cancel")):
+            self._set_status(t("orc.declined"))
+            return False
+        error = self._download(OrchestraBackend.name, t("orc.downloading"),
+                               orchestra_install.install)
+        self._populate_backends()
+        if error is not None:
+            cancelled = isinstance(error, orchestra_install.Cancelled)
+            self._set_status(t("orc.declined") if cancelled
+                             else t("orc.failed", err=error))
+            return False
+        return True
+
+    def _install_mixer(self) -> bool:
+        """Says what the live mixer needs, then downloads it if the user agrees."""
+        if not self._ask_download(
+                t("mix.title"),
+                t("mix.notice", mb=round(mega_install.TOTAL_BYTES / 1e6),
+                  info=mega_install.INFO_URL, url=mega_install.LICENSE_URL),
+                t("mix.accept"), t("mix.later")):
+            return False
+        error = self._download(t("mix.title"), t("mix.downloading"), mega_install.install)
+        if error is not None and not isinstance(error, mega_install.Cancelled):
+            self._set_status(t("mix.failed", err=error))
+        return error is None
+
+    def _ask_download(self, title, text, yes_text, no_text) -> bool:
         box = QtWidgets.QMessageBox(self)
-        box.setWindowTitle(OrchestraBackend.name)
+        box.setWindowTitle(title)
         box.setTextFormat(QtCore.Qt.RichText)
-        box.setText(t("orc.notice", mb=size, url=orchestra_install.LICENSE_URL))
-        yes = box.addButton(t("orc.accept"), QtWidgets.QMessageBox.AcceptRole)
-        no = box.addButton(t("orc.cancel"), QtWidgets.QMessageBox.RejectRole)
+        box.setText(text)
+        yes = box.addButton(yes_text, QtWidgets.QMessageBox.AcceptRole)
+        no = box.addButton(no_text, QtWidgets.QMessageBox.RejectRole)
         box.setDefaultButton(no)
         box.setEscapeButton(no)
         box.exec_()
-        if box.clickedButton() is not yes:
-            self._set_status(t("orc.declined"))
-            return False
+        return box.clickedButton() is yes
 
-        dlg = QtWidgets.QProgressDialog(t("orc.downloading"), t("orc.cancel"),
-                                        0, 1000, self)
-        dlg.setWindowTitle(OrchestraBackend.name)
+    def _download(self, title, text, install):
+        """Run ``install(progress=, cancelled=)`` behind a progress dialog.
+        Returns None, or the exception that ended it."""
+        dlg = QtWidgets.QProgressDialog(text, t("orc.cancel"), 0, 1000, self)
+        dlg.setWindowTitle(title)
         dlg.setWindowModality(QtCore.Qt.ApplicationModal)
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
@@ -914,9 +1054,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         def work():
             try:
-                orchestra_install.install(
-                    progress=lambda d, n: state.update(permille=d * 1000 // n),
-                    cancelled=dlg_cancelled.is_set)
+                install(progress=lambda d, n: state.update(permille=d * 1000 // n),
+                        cancelled=dlg_cancelled.is_set)
             except Exception as e:  # noqa: BLE001
                 state["error"] = e
 
@@ -930,13 +1069,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 50)
             worker.join(0.03)
         dlg.close()
-        self._populate_backends()
-        if state["error"] is not None:
-            cancelled = isinstance(state["error"], orchestra_install.Cancelled)
-            self._set_status(t("orc.declined") if cancelled
-                             else t("orc.failed", err=state["error"]))
-            return False
-        return True
+        return state["error"]
 
     def _stop(self):
         self.engine.stop()
@@ -990,6 +1123,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_ai_setting_changed(self, *_a):
         # Quality changes the model window/steps -> needs a reload+restart.
         # Model window/steps (FlashSR) or Apollo model/profile -> reload+restart.
+        self._apply_levels()        # the live mixer toggle changes what 'other' is
         if self.engine.is_running() and self.cbo_backend.currentData() in ("ai", "apollo", "orchestra"):
             self._set_status(t("st.applying_ai"))
             QtWidgets.QApplication.processEvents()
@@ -1022,6 +1156,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._labels[combo].setVisible(show)
         self.card_ai.setVisible(is_ai or is_ap)
         self.chk_forward.setVisible(which == "orchestra")
+        self.chk_split.setVisible(which == "orchestra")
         self.card_stems.setVisible(which == "orchestra")
         self.cbo_apollo.setEnabled(is_ap)
         self.cbo_apollo_model.setEnabled(is_ap)
@@ -1095,7 +1230,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.lbl_status.setStyleSheet(self._status_style("#ff9b9b"))
             self.lbl_status.setText(s.error)
 
-    def _show_update(self, version: str, page: str):
+    def _show_update(self, version: str, page: str, notes: str = ""):
         """Non-blocking notice, so playback and the window keep working."""
         dlg = QtWidgets.QDialog(self)
         dlg.setModal(False)
@@ -1105,6 +1240,16 @@ class MainWindow(QtWidgets.QMainWindow):
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(16)
         lay.addWidget(QtWidgets.QLabel(t("upd.text", new=version, cur=__version__)))
+        if notes:
+            head = QtWidgets.QLabel(t("upd.news"))
+            head.setObjectName("fieldLabel")
+            lay.addWidget(head)
+            box = QtWidgets.QPlainTextEdit(notes)   # plain text: nothing in it can act
+            box.setReadOnly(True)
+            box.setMinimumSize(520, 220)
+            box.setStyleSheet("QPlainTextEdit{background:#111725;border:1px solid #243049;"
+                              "border-radius:8px;padding:8px;}")
+            lay.addWidget(box)
         row = QtWidgets.QHBoxLayout()
 
         def open_page():
@@ -1127,6 +1272,43 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.isHidden():
             notify(t("upd.title"), t("upd.text", new=version, cur=__version__))
 
+    def _show_model_updates(self, found: list):
+        """Non-blocking notice; informs only, the models are left as they are."""
+        dlg = QtWidgets.QDialog(self)
+        dlg.setModal(False)
+        dlg.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
+        dlg.setWindowTitle(t("mdl.title"))
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(12)
+        links = "".join(f"<br>• <a style='color:#7fe3c0' href='{page}'>{name}</a>"
+                        for name, page, _id in found)
+        for text in (t("mdl.text") + links, t("mdl.note")):
+            lbl = QtWidgets.QLabel(text)
+            lbl.setTextFormat(QtCore.Qt.RichText)
+            lbl.setWordWrap(True)
+            lbl.setMinimumWidth(420)
+            lbl.setOpenExternalLinks(True)
+            lay.addWidget(lbl)
+        row = QtWidgets.QHBoxLayout()
+
+        def skip():
+            self.cfg.skip_models = {**self.cfg.skip_models,
+                                    **{name: new for name, _page, new in found}}
+            self._save_cfg()
+
+        for key, action in (("mdl.skip", skip), ("upd.later", None)):
+            b = QtWidgets.QPushButton(t(key))
+            if action:
+                b.clicked.connect(action)
+            b.clicked.connect(dlg.close)
+            row.addWidget(b)
+        lay.addLayout(row)
+        self._models_box = dlg          # keep a reference while it is open
+        dlg.show()
+        if self.isHidden():
+            notify(t("mdl.title"), ", ".join(name for name, _page, _id in found))
+
     def _set_status(self, msg):
         self.lbl_status.setStyleSheet(self._status_style("#ffd479"))
         self.lbl_status.setText(msg)
@@ -1144,8 +1326,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cfg.ai_quality = self.cbo_ai_quality.currentData() or "standard"
         self.cfg.ai_polish = self.chk_polish.isChecked()
         self.cfg.delimiter = self.chk_delim.isChecked()
-        self.cfg.stem_levels = {n: sl.value() / 2.0
-                                for n, (sl, _v) in self._faders.items()}
+        self.cfg.stem_levels = {n: v / 2.0 for n, v in self._lv.items()
+                                if v or n in self._faders}
+        self.cfg.orchestra_split = self.chk_split.isChecked()
         self.cfg.orchestra_forward = self.chk_forward.isChecked()
         self.cfg.ai_mode_key = self.cbo_ai_mode.currentData() or "top15"
         self.cfg.ai_gain = self.spin_ai_gain.value()

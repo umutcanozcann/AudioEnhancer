@@ -29,6 +29,7 @@ for, so the true DAC clock is measured from the callbacks (``dac_hz``).
 
 from __future__ import annotations
 
+import collections
 import functools
 import threading
 import time
@@ -170,9 +171,14 @@ class Engine:
         self._channels = 2
         self._proc_block = 1024
         self._bypass = False
-        self._levels = {}           # instrument -> gain, 1.0 when absent
+        self._levels = {}           # instrument -> gain
+        self._default = 1.0         # gain of an instrument that is not in there
+        self._levels_ver = 0
         self._stems = ()
-        self._goal = np.ones(0, dtype=np.float32)
+        self._slots = 0             # how many of the last stems change instrument
+        self._events = collections.deque()   # (output frame, slot names)
+        self._written = 0           # frames handed to the output ring
+        self._meter = None          # (names, level of each stem right now)
         self._played_at = 0.0       # when the newest of it was handed over
         self._played = None         # last second sent to the DAC: [out | original]
 
@@ -184,13 +190,28 @@ class Engine:
         """Play the original instead; takes effect in the next output callback."""
         self._bypass = bool(on)
 
-    def set_levels(self, gains: dict):
-        """Gain of each instrument (0 = silent), heard in the next callback. A
-        raised instrument lowers the others instead of pushing the sum into the
-        safety limiter, so the balance changes but nothing distorts."""
-        self._levels = dict(gains)
-        g = np.array([self._levels.get(n, 1.0) for n in self._stems], dtype=np.float32)
-        self._goal = g / max(1.0, float(g.max())) if g.size else g
+    def set_levels(self, gains: dict, default: float = 1.0):
+        """Gain of each instrument (0 = silent), heard in the next callback;
+        ``default`` is for instruments not named. A raised instrument lowers the
+        others instead of pushing the sum into the safety limiter, so the
+        balance changes but nothing distorts."""
+        self._levels, self._default = dict(gains), float(default)
+        self._levels_ver += 1
+
+    def _gains(self, names) -> np.ndarray:
+        """Gain of every stem, for the instruments that are in them now."""
+        lv, d = self._levels, self._default
+        g = np.array([lv.get(n, d) if n else 1.0 for n in names], dtype=np.float32)
+        # The loudest setting decides, present or not: the overall level must
+        # not jump when a raised instrument starts or stops playing.
+        return g / max(1.0, d, *lv.values()) if g.size else g
+
+    def meters(self) -> dict:
+        """{instrument: level before its fader} of what is being played now."""
+        m = self._meter
+        if not self._running or m is None:
+            return {}
+        return {n: float(v) for n, v in zip(*m) if n}
 
     def spectrum(self):
         """(original, output) band levels in dB of the music heard right now,
@@ -232,7 +253,10 @@ class Engine:
         ring_s = max(2.0, float(ring_seconds))
         self._in_ring = RingBuffer(int(max(in_rate, 48000) * ring_s), channels)
         self._stems = tuple(backend.stems)
-        self.set_levels(self._levels)
+        self._slots = int(getattr(backend, "slots", 0))
+        self._events.clear()
+        self._written = 0
+        self._meter = None
         self._out_ring = RingBuffer(int(out_rate * ring_s),
                                     (2 + len(self._stems)) * channels)
         self._played = RingBuffer(int(out_rate * 1.5), 2 * channels)
@@ -310,7 +334,12 @@ class Engine:
         mix = 1.0 if self._bypass else 0.0          # 1 = original
         step = 1.0 / (BYPASS_FADE_S * out_rate)
         stems = len(self._stems)
-        level = self._goal.copy()                   # gain in effect right now
+        fixed = stems - self._slots
+        names = list(self._stems[:fixed]) + [""] * self._slots
+        ver = self._levels_ver
+        want = self._gains(names)
+        level = want.copy()                         # gain in effect right now
+        pos = 0                                     # frames taken from the ring
         limiter = Limiter(ceiling_db=-0.3, threshold_db=-3.0)
 
         def out_cb(outdata, frames, t, status):
@@ -323,19 +352,28 @@ class Engine:
                 self.stats.late += 1
 
         def _fill(outdata, frames, t, status):  # noqa: ARG001
-            nonlocal mix, level
+            nonlocal mix, level, want, ver, pos
             if status and (status.output_underflow or status.output_overflow):
                 self.stats.drv_out += 1
             data, got = self._out_ring.read(frames)
             if stems:
-                want = self._goal
+                events, moved = self._events, False
+                while events and events[0][0] <= pos:
+                    names[fixed:] = events.popleft()[1]
+                    moved = True
+                pos += got
+                if moved or ver != self._levels_ver:
+                    ver = self._levels_ver
+                    want = self._gains(names)
+                parts = data[:, 2 * channels:].reshape(frames, stems, channels)
+                if frames:
+                    self._meter = (tuple(names), np.sqrt(
+                        np.einsum("nkc,nkc->k", parts, parts) / (frames * channels)))
                 if not (np.array_equal(level, want) and (want == 1.0).all()):
                     ramp = np.arange(1, frames + 1, dtype=np.float32)[:, None] * step
                     g = level + np.clip(want - level, -ramp, ramp)
                     level = g[-1].copy() if frames else level
-                    data[:, :channels] += np.einsum(
-                        "nk,nkc->nc", g - 1.0,
-                        data[:, 2 * channels:].reshape(frames, stems, channels))
+                    data[:, :channels] += np.einsum("nk,nkc->nc", g - 1.0, parts)
                 data[:, :channels] = limiter.process(data[:, :channels])
                 data = data[:, :2 * channels]
             goal = 1.0 if self._bypass else 0.0
@@ -402,6 +440,9 @@ class Engine:
                 self.stats.error = f"backend: {type(e).__name__}: {e}"
                 out = np.zeros((0, self._out_ring.channels), dtype=np.float32)
             if out.shape[0]:
+                for off, slot_names in getattr(be, "slot_events", ()):
+                    self._events.append((self._written + off, slot_names))
+                self._written += out.shape[0]
                 before = self._out_ring.free()
                 # In pieces: a long copy would hold the lock the DAC callback needs.
                 for i in range(0, out.shape[0], 8192):

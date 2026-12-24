@@ -22,6 +22,10 @@ mix first, which also reworks the mids, and drums and other are lifted by
 FORWARD_DB. In a second blind test (24 Dec 2026, same songs and listener) this
 came 2nd, 2nd and 1st, plain Orchestra 1st, unplaced and 2nd: a matter of taste,
 so it is an option. The mids move away from the lossless recording.
+
+``split=True`` adds the live instrument finder (see ``mega_split``): the restored
+'other' is divided into the instruments heard in it, one per slot, and 'other'
+keeps what is left. The sum of all parts stays the same sound.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ import sys
 
 import numpy as np
 
+from . import mega_split
 from .flashsr_model import MODEL_RATE, FlashSRStreamer, _no_random_init
 from .flashsr_model import is_installed as flashsr_installed
 from .pacing import LeafPacer
@@ -121,7 +126,8 @@ class OrchestraStreamer:
     model_rate = MODEL_RATE
 
     def __init__(self, model_dir: str | None = None, device: str = "cuda",
-                 num_steps: int = 8, pace: float = 0.0, forward: bool = False):
+                 num_steps: int = 8, pace: float = 0.0, forward: bool = False,
+                 split: bool = False, slots: int = 10):
         self.model_dir = model_dir or default_model_dir()
         if not is_installed(self.model_dir):
             raise FileNotFoundError(f"Orchestra not installed under {self.model_dir}")
@@ -150,6 +156,14 @@ class OrchestraStreamer:
         for name in ("encode_to_z", "z_to_mel"):
             setattr(net.vae, name, self._autocast(getattr(net.vae, name)))
         self._split = self._load_demucs()
+        self._mega = None
+        self.slots = 0
+        if split:
+            with self._quiet():
+                self._mega = mega_split.MegaSplitter(device=device, slots=slots)
+            self.slots = self._mega.slots
+        self.channels = 2 * (len(SOURCES) + self.slots)
+        self.events = []            # [(sample offset in the last result, slot names)]
 
         t = np.linspace(0.0, np.pi / 2, OVERLAP, dtype=np.float32)[:, None]
         self._fade_in, self._fade_out = np.sin(t) ** 2, np.cos(t) ** 2
@@ -162,6 +176,8 @@ class OrchestraStreamer:
             nets = [net, net.vae.autoencoder, *self._split]
             if self._front is not None:
                 nets.append(self._front.model)
+            if self._mega is not None:
+                nets.append(self._mega.net)
             self._pacer = LeafPacer(torch, *nets)
             self._pacer.measure(lambda: self._window(noise))
         self.reset()
@@ -229,7 +245,7 @@ class OrchestraStreamer:
         return CONTEXT + WINDOW + self._pad
 
     def _window(self, x: np.ndarray) -> np.ndarray:
-        """[_need, 2] of input -> the restored [WINDOW, 8] that follows CONTEXT."""
+        """[_need, 2] of input -> the restored [WINDOW, channels] after CONTEXT."""
         if self._front is None:
             return self._restore(x)
         import soxr
@@ -245,7 +261,8 @@ class OrchestraStreamer:
         return self._restore(fixed) * 10 ** (FORWARD_TRIM_DB / 20)
 
     def _restore(self, x: np.ndarray) -> np.ndarray:
-        """-> [WINDOW, 8], two channels per source, in the order of SOURCES."""
+        """-> [WINDOW, channels]: two per source, in the order of SOURCES, then
+        two per instrument slot."""
         torch = self._torch
         with self._quiet(), torch.inference_mode():
             parts = self._separate(x)
@@ -275,16 +292,27 @@ class OrchestraStreamer:
             mid, side = out[2 * i], out[2 * i + 1]
             parts[name] = np.stack([mid + side, mid - side], axis=1)
         stems = [parts[name] for name in SOURCES]
-        return np.hstack(stems).astype(np.float32)
+        if self._mega is None:
+            return np.hstack(stems).astype(np.float32)
+        other = parts["other"].astype(np.float32)
+        past = np.concatenate((self._other, other))
+        self._other = past[HOP:HOP + CONTEXT]
+        mix_rms = float(np.sqrt(np.mean(sum(stems) ** 2)))
+        with self._quiet():
+            found, self._names = self._mega.split(past, WINDOW, mix_rms)
+        stems[list(SOURCES).index("other")] = other - found.reshape(WINDOW, -1, 2).sum(axis=1)
+        return np.hstack(stems + [found]).astype(np.float32)
 
     # ------------------------------------------------------------------ #
     def infer(self, x: np.ndarray) -> np.ndarray:
         """Feed [n, 2] @48 kHz; return finalised [m, 2] (m may be 0)."""
         y = self.infer_stems(x)
-        return y.reshape(len(y), len(SOURCES), 2).sum(axis=1)
+        return y.reshape(len(y), -1, 2).sum(axis=1)
 
     def infer_stems(self, x: np.ndarray) -> np.ndarray:
-        """Like ``infer``, but [m, 8]: two channels per source."""
+        """Like ``infer``, but [m, channels]: two per source, then two per slot.
+        ``events`` then says where in the result the slots changed instrument."""
+        self.events = []
         if x.size:
             self._in = np.concatenate((self._in, np.asarray(x, dtype=np.float32)))
         emitted = []
@@ -298,17 +326,25 @@ class OrchestraStreamer:
             if not self._first:
                 y[:OVERLAP] = y[:OVERLAP] * self._fade_in + self._tail
             self._tail = y[HOP:] * self._fade_out
+            if self._mega is not None and self._names != self._sent:
+                self.events.append((len(emitted) * HOP, self._names))
+                self._sent = self._names
             emitted.append(y[:HOP])
             self._in = self._in[HOP:]
             self._first = False
         if not emitted:
-            return np.zeros((0, 2 * len(SOURCES)), dtype=np.float32)
+            return np.zeros((0, self.channels), dtype=np.float32)
         return np.concatenate(emitted)
 
     def reset(self):
         self._in = np.zeros((CONTEXT, 2), dtype=np.float32)
         self._past = np.zeros((CONTEXT, 2), dtype=np.float32)   # Apollo's output
-        self._tail = np.zeros((OVERLAP, 2 * len(SOURCES)), dtype=np.float32)
+        self._tail = np.zeros((OVERLAP, self.channels), dtype=np.float32)
+        self._other = np.zeros((CONTEXT, 2), dtype=np.float32)  # restored 'other'
+        self._names = ("",) * self.slots
+        self._sent = None
+        if self._mega is not None:
+            self._mega.reset()
         self._gain = [None] * (2 * len(RESTORED))
         self._first = True
 
@@ -318,6 +354,8 @@ class OrchestraStreamer:
         try:
             if self._front is not None:
                 self._front.close()
+            if self._mega is not None:
+                self._mega.close()
             self._flash.close()
             self._null.close()
         except Exception:

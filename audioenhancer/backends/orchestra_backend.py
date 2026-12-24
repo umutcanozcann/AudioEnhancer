@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import mega_split
 from .apollo_backend import ApolloBackend
 from .orchestra_model import MODEL_RATE, SOURCES, default_model_dir, is_installed
 from ..dsp.resample import StreamingResampler
 from ..dsp.stereo import StereoImager
+
+
+SLOTS = 10      # instruments that can be told apart at the same time
 
 
 class OrchestraBackend(ApolloBackend):
@@ -24,12 +28,18 @@ class OrchestraBackend(ApolloBackend):
                  model_dir: str | None = None, device: str = "cuda",
                  num_steps: int = 8, blend: float = 1.0,
                  polish: bool = False, lazy: bool = False, pace: float = 0.0,
-                 forward: bool = False):
+                 forward: bool = False, split: bool = False):
         super().__init__(in_rate, out_rate, channels, blend=blend,
                          polish=polish, lazy=True)
         self.pace = pace            # see LeafPacer: spreads the GPU load
         self.num_steps = num_steps
         self.forward = bool(forward)    # instruments up front, Apollo on the mids
+        # Live instrument finder: 'other' is divided over slots that change
+        # instrument with the music; slot_events says when (see render_stems).
+        self.split = bool(split) and mega_split.is_installed()
+        self.slots = SLOTS if self.split else 0
+        self.stems = tuple(SOURCES) + tuple(f"slot{i}" for i in range(self.slots))
+        self.slot_events = []
         self.model_dir = model_dir or default_model_dir()
         self._pre = StreamingResampler(in_rate, MODEL_RATE, channels)
         n = 2 + 2 * len(self.stems)             # the mix, then every instrument
@@ -55,7 +65,8 @@ class OrchestraBackend(ApolloBackend):
             self._model = OrchestraStreamer(self.model_dir, device=device,
                                             num_steps=self.num_steps,
                                             pace=self.pace,
-                                            forward=self.forward)
+                                            forward=self.forward,
+                                            split=self.split, slots=self.slots)
             self._reason = ""
         except Exception as e:
             self._model = None
@@ -64,6 +75,7 @@ class OrchestraBackend(ApolloBackend):
     def render_stems(self, block: np.ndarray, ref: np.ndarray | None = None):
         n = 2 + 2 * len(self.stems)
         empty = tuple(np.zeros((0, k), dtype=np.float32) for k in (2, 2, n - 2))
+        self.slot_events = []
         if self._model is None or block.shape[0] == 0:
             return empty
         x = self._pre.process(block)
@@ -83,6 +95,9 @@ class OrchestraBackend(ApolloBackend):
         self._dry, self._ref = self._dry[m:], self._ref[m:]
 
         y = self._post.process(np.hstack((mix, parts)))
+        # [(frame in this result, name of the instrument in every slot)]
+        self.slot_events = [(off * self.out_rate // MODEL_RATE, names)
+                            for off, names in self._model.events]
         if self._polish_eq is not None and y.shape[0]:
             y = self._polish_eq.process(y)
             y = np.hstack([im.process(y[:, 2 * i:2 * i + 2])

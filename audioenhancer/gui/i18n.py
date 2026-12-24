@@ -71,6 +71,89 @@ _S = {
     "stem.bass":        {"tr": "Bas", "en": "Bass"},
     "stem.other":       {"tr": "Diğer", "en": "Other"},
     "stem.off":         {"tr": "Kapalı", "en": "Off"},
+    "stem.rest":        {"tr": "Kalan", "en": "Rest"},
+    "btn.mixer":        {"tr": "Mikseri aç", "en": "Open mixer"},
+    "chk.split":        {"tr": "Canlı mikser  ·  duyulan her enstrümanı ayır",
+                         "en": "Live mixer  ·  split every instrument heard"},
+    "chk.split.nomodel": {"tr": "Canlı mikser  ·  model kurulu değil",
+                          "en": "Live mixer  ·  model not installed"},
+    "tip.split":        {"tr": "Yalnız Orkestra: \"Diğer\" bölümü gitar, piyano, yaylılar gibi "
+                               "enstrümanlara ayrılır ve mikserde canlı görünür. Kaydırıcılar "
+                               "ortadayken ses değişmez. Ekran kartına biraz daha yük bindirir.",
+                         "en": "Orchestra only: the \"Other\" part is split into instruments such as "
+                               "guitar, piano and strings, shown live in the mixer. With the faders "
+                               "centred the sound does not change. Uses a little more GPU."},
+    "mix.title":        {"tr": "Canlı mikser", "en": "Live mixer"},
+    "mix.notice": {
+        "tr": "Canlı mikser, müzikteki enstrümanları bulmak için <b>MVSep Mega 53</b> modelini "
+              "kullanır. Yaklaşık {mb} MB, geliştiricisinin GitHub sayfasından indirilir "
+              "(<a href='{info}'>kaynak</a>).<br><br>"
+              "<b>Lisans:</b> MIT (Roman Solovyev / ZFTurbo). Geliştiricisi, eğitimde kullanılan "
+              "ses kayıtlarının tümünün telif hakkına sahip olmadığını ve bu konuda güvence "
+              "vermediğini belirtiyor (<a href='{url}'>açıklaması</a>).",
+        "en": "The live mixer uses the <b>MVSep Mega 53</b> model to find the instruments in the "
+              "music. About {mb} MB are downloaded from its author's GitHub page "
+              "(<a href='{info}'>source</a>).<br><br>"
+              "<b>License:</b> MIT (Roman Solovyev / ZFTurbo). The author states that he does not "
+              "hold the copyright to all of the audio it was trained on and gives no guarantee "
+              "about it (<a href='{url}'>his statement</a>)."},
+    "mix.accept":       {"tr": "İndir", "en": "Download"},
+    "mix.later":        {"tr": "Şimdi değil", "en": "Not now"},
+    "mix.downloading":  {"tr": "Canlı mikser modeli indiriliyor ve doğrulanıyor...",
+                         "en": "Downloading and verifying the live mixer model..."},
+    "mix.failed":       {"tr": "Canlı mikser modeli indirilemedi: {err}",
+                         "en": "Live mixer model download failed: {err}"},
+    "mix.hint":         {"tr": "Müzikte duyulan her enstrüman burada belirir; çalmadığında soluklaşır. "
+                               "Kaydırıcı anında duyulur. S: yalnız bunu dinle · M: sustur. "
+                               "Ana penceredeki \"Diğer\" kaydırıcısı vokal, davul ve bas dışındaki "
+                               "hepsini birlikte açar ya da kısar.",
+                         "en": "Every instrument heard in the music appears here and dims while it is "
+                               "not playing. Faders are heard at once. S: solo · M: mute. The \"Other\" "
+                               "fader of the main window moves everything except vocals, drums and "
+                               "bass together."},
+    "mix.solo":         {"tr": "Solo: yalnız işaretli enstrümanlar duyulur",
+                         "en": "Solo: only the marked instruments are heard"},
+    "mix.mute":         {"tr": "Sustur", "en": "Mute"},
+    "ins.electric-guitar": {"tr": "Elektro gitar", "en": "Electric guitar"},
+    "ins.acoustic-guitar": {"tr": "Akustik gitar", "en": "Acoustic guitar"},
+    "ins.guitar": {"tr": "Gitar", "en": "Guitar"},
+    "ins.piano": {"tr": "Piyano", "en": "Piano"},
+    "ins.organ": {"tr": "Org", "en": "Organ"},
+    "ins.synth": {"tr": "Synth", "en": "Synth"},
+    "ins.harpsichord": {"tr": "Klavsen", "en": "Harpsichord"},
+    "ins.accordion": {"tr": "Akordeon", "en": "Accordion"},
+    "ins.violin": {"tr": "Keman", "en": "Violin"},
+    "ins.viola": {"tr": "Viyola", "en": "Viola"},
+    "ins.cello": {"tr": "Çello", "en": "Cello"},
+    "ins.double-bass": {"tr": "Kontrbas", "en": "Double bass"},
+    "ins.bowed_strings": {"tr": "Yaylılar", "en": "Strings"},
+    "ins.trumpet": {"tr": "Trompet", "en": "Trumpet"},
+    "ins.trombone": {"tr": "Trombon", "en": "Trombone"},
+    "ins.french-horn": {"tr": "Korno", "en": "French horn"},
+    "ins.tuba": {"tr": "Tuba", "en": "Tuba"},
+    "ins.brass": {"tr": "Bakır üflemeli", "en": "Brass"},
+    "ins.saxophone": {"tr": "Saksafon", "en": "Saxophone"},
+    "ins.flute": {"tr": "Flüt", "en": "Flute"},
+    "ins.clarinet": {"tr": "Klarnet", "en": "Clarinet"},
+    "ins.oboe": {"tr": "Obua", "en": "Oboe"},
+    "ins.bassoon": {"tr": "Fagot", "en": "Bassoon"},
+    "ins.woodwind": {"tr": "Tahta üflemeli", "en": "Woodwind"},
+    "ins.harmonica": {"tr": "Mızıka", "en": "Harmonica"},
+    "ins.harp": {"tr": "Arp", "en": "Harp"},
+    "ins.banjo": {"tr": "Banjo", "en": "Banjo"},
+    "ins.mandolin": {"tr": "Mandolin", "en": "Mandolin"},
+    "ins.ukulele": {"tr": "Ukulele", "en": "Ukulele"},
+    "ins.dobro": {"tr": "Dobro", "en": "Dobro"},
+    "ins.sitar": {"tr": "Sitar", "en": "Sitar"},
+    "ins.congas": {"tr": "Konga", "en": "Congas"},
+    "ins.tambourine": {"tr": "Tef", "en": "Tambourine"},
+    "ins.triangle": {"tr": "Üçgen", "en": "Triangle"},
+    "ins.timpani": {"tr": "Timpani", "en": "Timpani"},
+    "ins.bells": {"tr": "Çanlar", "en": "Bells"},
+    "ins.glockenspiel": {"tr": "Glockenspiel", "en": "Glockenspiel"},
+    "ins.marimba": {"tr": "Marimba", "en": "Marimba"},
+    "ins.wind-chimes": {"tr": "Rüzgâr çanı", "en": "Wind chimes"},
+    "ins.percussion": {"tr": "Perküsyon", "en": "Percussion"},
     "stem.reset":       {"tr": "Sıfırla", "en": "Reset"},
     "tip.stems":        {"tr": "Çalarken hemen duyulur. Bir enstrümanı 0 dB'nin üstüne çıkarmak "
                                "bozulma olmasın diye diğerlerini kısar. En solda enstrüman "
@@ -207,9 +290,20 @@ _S = {
     "upd.title":        {"tr": "Yeni sürüm var", "en": "Update available"},
     "upd.text":         {"tr": "AudioEnhancer {new} yayınlandı. Sizdeki sürüm: {cur}.",
                          "en": "AudioEnhancer {new} is available. You have {cur}."},
+    "upd.news":         {"tr": "Yenilikler", "en": "What's new"},
     "upd.open":         {"tr": "İndirme sayfasını aç", "en": "Open download page"},
     "upd.later":        {"tr": "Sonra", "en": "Later"},
     "upd.skip":         {"tr": "Bu sürümü atla", "en": "Skip this version"},
+    "mdl.title":        {"tr": "Yapay zeka modeli güncellendi", "en": "AI model updated"},
+    "mdl.text":         {"tr": "Kaynağında yeni sürümü ya da yeni dosyası olan modeller:",
+                         "en": "Models with a new version or a new file at their source:"},
+    "mdl.note":         {"tr": "Hiçbir şey indirilmedi; uygulama denenmiş sürümlerle çalışmaya "
+                               "devam ediyor. Model dosyalarını elle değiştirmeyin: yeni sürüm "
+                               "bu uygulamayla denenmedi, lisansı da farklı olabilir.",
+                         "en": "Nothing was downloaded; the app keeps using the versions it was "
+                               "tested with. Do not swap the model files by hand: the new version "
+                               "has not been tried with this app and its license may differ."},
+    "mdl.skip":         {"tr": "Bunu bir daha gösterme", "en": "Don't show this again"},
     "notify.started":   {"tr": "İyileştirme başlatıldı.", "en": "Enhancement started."},
     "tray.running":     {"tr": "Sistem tepsisinde çalışmaya devam ediyor.",
                          "en": "Still running in the tray."},

@@ -39,9 +39,11 @@ class Config:
     ai_polish: bool = True        # gentle air/warmth/width on top of the AI
     orchestra_forward: bool = False   # Orchestra: Apollo on the mids, instruments lifted
     stem_levels: dict = field(default_factory=dict)   # Orchestra: {instrument: dB}
+    orchestra_split: bool = True      # Orchestra: live mixer, if its model is there
     delimiter: bool = False       # De-limiter pre-stage (restore squashed dynamics)
     check_updates: bool = True    # look for a newer release at start-up
     skip_version: str = ""        # release the user chose not to be told about
+    skip_models: dict = field(default_factory=dict)   # model changes dismissed: {name: id}
     autostart: bool = False      # start processing as soon as the app opens
     start_minimized: bool = False
     language: str = "en"         # "tr" | "en" — UI language (default EN)

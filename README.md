@@ -41,6 +41,7 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 
 ## 🚀 Highlights
 
+- **Live mixer (new in 3.0):** every instrument heard in the music gets its own strip while it plays — level meter, fader, solo and mute — for up to 40 instruments, from electric guitar and piano to violin, trumpet and saxophone.
 - **Orchestra mode (new in 2.0):** splits the music into instruments and restores drums, vocals and the rest separately, in stereo — live.
 - **Live instrument faders (new in 2.0.1):** vocals, drums, bass and everything else, each with its own level in Orchestra mode, heard at once while the music plays.
 - **Instant A/B:** BYPASS switches between the original and the restored sound immediately, whatever the model's latency.
@@ -106,6 +107,21 @@ stereo ─▶ Demucs htdemucs_ft ─┬─ drums  (mid + side) ─▶ FlashSR �
   and other instruments are lifted by 2.5&nbsp;dB. In a blind test with one listener and three songs it narrowly beat plain
   Orchestra (2nd, 2nd, 1st). It moves further from the original, so it is a matter of taste. It also takes 3.7–4.0&nbsp;s of
   work per 4.48&nbsp;s of music on an RTX 3090, which leaves little room for anything else on the GPU.
+- **Live mixer** *(new in 3.0, optional)*: the "other" part is searched for single instruments with the
+  **MVSep Mega 53** model. Each instrument that is heard appears as a strip in the mixer window, with a live level meter,
+  a fader (off to +6&nbsp;dB), solo and mute; it dims while it is not playing. 40 instruments are known, up to 10 are
+  separated at the same time, and what is left stays in "Rest". With all faders centred the sound is the same as without
+  the mixer.
+
+  <img src="docs/img/live-mixer-wide.png" alt="Live mixer with the instruments of a song" width="820">
+
+  - The finder is not perfect: an instrument that is not there can show up now and then, and a soloed instrument can carry
+    traces of others.
+  - It adds about 0.3–0.4&nbsp;s of GPU work per 4.48&nbsp;s of music: 3.7&nbsp;s in total on an RTX 3090, and 4.1&nbsp;s together with
+    "Instruments up front", which leaves very little room. About 9.5&nbsp;GB of VRAM. If the sound crackles, switch one of
+    the two off.
+  - Its model (1.37&nbsp;GB, **MIT**) is not part of the installation either: the app asks before downloading it from
+    its author's GitHub release, the first time the mixer is used.
 - **Its files are not part of the installation.** On first start the app shows the license terms and, if you accept,
   downloads ~337&nbsp;MB from PyPI and Meta's server. The Demucs **code** is MIT; the **weights** are provided by their
   author *only for scientific purposes* — **do not use them commercially**
@@ -147,6 +163,14 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 
 <img src="docs/img/main-window-tr.png" alt="AudioEnhancer — Turkish UI" width="760">
 
+**Live mixer** (Orchestra mode): the strips follow the music
+
+<img src="docs/img/live-mixer.png" alt="Live mixer: vocals, drums, bass, guitars, piano, synth, violin" width="820">
+
+<img src="docs/img/live-mixer-piano.png" alt="Live mixer while a piano plays" width="640">
+
+<img src="docs/img/live-mixer-app.png" alt="Main window with the live mixer in front" width="640">
+
 ---
 
 ## 📦 Installation
@@ -156,7 +180,7 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 Download the small bootstrap installer from the project page and run it:
 
 > 🔗 **https://hopetech.tr/software/audio-enhancer/**
-> `AudioEnhancer_Setup_2.0.1.exe` — **~8.5&nbsp;MB**
+> `AudioEnhancer_Setup_3.0.1.exe` — **~8.5&nbsp;MB**
 
 The installer is a tiny bootstrap. On first run it **downloads everything it needs from the official public
 sources** — the embedded Python runtime (python.org), PyTorch + torchaudio (CUDA build, PyTorch index), and the
@@ -228,7 +252,9 @@ Before starting, the app plays ~1 s of silence and times the DAC. A DAC that acc
 ## 🔔 Update check
 
 At start-up the app asks GitHub and hopetech.tr for the latest version number and shows a notice if a newer one
-exists. No personal data is sent and nothing is downloaded automatically. To turn it off, set `"check_updates": false`
+exists, together with what is new in it. It also asks Hugging Face and GitHub whether the files of the AI models you have installed (FlashSR, Apollo,
+De-limiter, Demucs, MVSep Mega 53) changed since this release was tested, and tells you if so; the models themselves are left as they are. No personal data is sent and
+nothing is downloaded automatically. To turn both off, set `"check_updates": false`
 in `%APPDATA%\AudioEnhancer\config.json`.
 
 ## 🔌 WASAPI exclusive & the output rate
@@ -318,8 +344,9 @@ audioenhancer/
   ringbuffer.py       # lock-free audio ring buffers
   audio_devices.py    # device enumeration / loopback
   dsp/                # exciter, compressor, limiter, stereo, SRC
-  backends/           # dsp_backend, ai_backend (FlashSR), orchestra_backend, apollo_backend, delimiter_backend
-  gui/                # main_window, theme (dark hi-fi QSS), i18n, meters, spectrum, toggle, icon
+  backends/           # dsp_backend, ai_backend (FlashSR), orchestra_backend, apollo_backend, delimiter_backend,
+                      # mega_split (live mixer) + mega53_net (its network, MIT, third-party)
+  gui/                # main_window, mixer, theme (dark hi-fi QSS), i18n, meters, spectrum, toggle, icon
 installer/
   setup_portable.py   # the bootstrap installer source (downloads runtime + models)
 tools/
@@ -352,7 +379,7 @@ remain under their own licenses. The full component-by-component list is in
 | **FlashSR** (audio super-resolution) | [jakeoneijk/FlashSR_Inference](https://github.com/jakeoneijk/FlashSR_Inference) + [weights](https://huggingface.co/jakeoneijk/FlashSR_weights) · [paper](https://arxiv.org/abs/2501.10807) (KAIST) | ⚠️ **No explicit upstream license** (LAION redistribution's inference script is Apache-2.0) — verify with the authors |
 | **Apollo** (music restoration) | [JusperLee/Apollo](https://github.com/JusperLee/Apollo) | **CC BY-SA 4.0** |
 | **De-Limiter** | [jeonchangbin49/De-limiter](https://github.com/jeonchangbin49/De-limiter) | **MIT** |
-| **Demucs** (Orchestra mode; downloaded only after you accept) | [adefossez/demucs](https://github.com/adefossez/demucs) | Code **MIT** · ⚠️ weights **not MIT**, "only for scientific purposes", no commercial use |
+| **Demucs** (Orchestra mode; downloaded only after you accept) | [adefossez/demucs](https://github.com/adefossez/demucs) | Code **MIT** · ⚠️ weights **not MIT**: "only for scientific purposes", later "not clear"; no commercial use |
 | **PyTorch / torchaudio** | [pytorch](https://github.com/pytorch/pytorch) (CUDA build) | BSD-3-Clause |
 | **PyQt5 / Qt** (GUI) | [Riverbank](https://www.riverbankcomputing.com/software/pyqt/) | GPL-3.0 / LGPL-3.0 (source is public) |
 | **NumPy · SciPy · psutil** | upstream | BSD-3-Clause |
@@ -381,6 +408,7 @@ kaynaklar (YouTube, düşük bitrate MP3, tarayıcı sesi) tarafından yok edile
 WASAPI **exclusive** üzerinden **24-bit / 96&nbsp;kHz** (isterseniz 192&nbsp;kHz) çıkış verir.
 
 - **Orkestra modu (2.0 ile yeni):** müziği enstrümanlara ayırır; davul, vokal ve diğerlerini ayrı ayrı, stereo onarır. Güçlü bir NVIDIA kart ister (RTX 3090'da ~1,5x gerçek zaman, 8–9&nbsp;GB VRAM). Dosyaları ilk başlatmada, lisans koşullarını kabul ederseniz indirilir; Demucs ağırlıkları yalnız bilimsel amaçla sunulur, ticari kullanmayın.
+- **Canlı mikser (3.0 ile yeni):** Orkestra modunda müzikte duyulan her enstrüman (elektro gitar, piyano, keman, trompet, saksafon… 40 enstrüman, aynı anda en çok 10) kendi şeridiyle belirir: canlı seviye göstergesi, kaydırıcı, solo ve sustur. Modeli (1,37&nbsp;GB, MIT) ilk kullanımda, onayınızla indirilir. Ekran kartını biraz daha yorar; kusursuz değildir, arada olmayan bir enstrüman görünebilir.
 - **Enstrüman kaydırıcıları (2.0.1 ile yeni):** Orkestra modunda vokal, davul, bas ve diğerlerinin seviyesi çalarken ayrı ayrı değişir ve hemen duyulur. İsteğe bağlı **Enstrümanlar önde** seçeneği orta sesleri de Apollo'ya işletir ve enstrümanları öne alır; ekran kartını daha çok yorar.
 - **Dört motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Orkestra (Demucs + FlashSR), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
 - **ASIO çıkışı:** DAC'inizin kendi ASIO sürücüsüyle doğrudan çalar; ASIO sürücüsü yoksa WASAPI exclusive kullanılır. İkisi de Windows karıştırıcısını atlar.
