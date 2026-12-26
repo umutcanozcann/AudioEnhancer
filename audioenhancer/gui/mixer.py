@@ -1,7 +1,9 @@
 """Live mixer: one channel strip per instrument heard in the music.
 
-A strip appears when its instrument is first heard and stays for the session;
-it dims while the instrument is not playing. The meter shows the instrument
+A strip appears when its instrument is heard, dims while it is not playing and
+goes away after a minute of music without it (see ``presence``). Its settings are kept and
+apply again when it comes back. A pause of the music removes nothing, and a
+soloed instrument stays: it is the reason why the others are silent. The meter shows the instrument
 before its fader, so a muted one can still be seen. The levels themselves
 live in the main window (``set_level``, ``levels``), which also owns the four
 faders of the INSTRUMENTS card; this window only shows and edits them.
@@ -9,11 +11,14 @@ faders of the INSTRUMENTS card; this window only shows and edits them.
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..backends.mega_split import INSTRUMENTS
 from .i18n import t
+from .presence import Presence
 from .theme import ACC, DIM, LINE, MUT, PANEL, PANEL2, TEXT
 
 FIXED = ("vocals", "drums", "bass")
@@ -21,7 +26,7 @@ ORDER = FIXED + INSTRUMENTS + ("rest",)
 STRIP_W = 84
 
 QSS = f"""
-#strip {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 10px; }}
+#strip {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 3px; }}
 #strip QLabel {{ background: transparent; }}
 #stripName {{ font-size: 12px; font-weight: 600; }}
 #stripName[present="false"] {{ color: {DIM}; }}
@@ -34,8 +39,8 @@ QSlider::handle:vertical {{
 }}
 QSlider::handle:vertical:hover, QSlider::handle:vertical:focus {{ background: {ACC}; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; border-radius: 5px; }}
-QScrollBar::handle:horizontal {{ background: #2a3550; border-radius: 5px; min-width: 30px; }}
-QScrollBar::handle:horizontal:hover {{ background: #33405a; }}
+QScrollBar::handle:horizontal {{ background: #5a4127; border-radius: 5px; min-width: 30px; }}
+QScrollBar::handle:horizontal:hover {{ background: #8a6a40; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 #tiny {{
     padding: 2px 0; border-radius: 6px; font-size: 11px; font-weight: 700;
@@ -67,12 +72,12 @@ class VMeter(QtWidgets.QWidget):
     def paintEvent(self, ev):  # noqa: N802
         p = QtGui.QPainter(self)
         r = self.rect().adjusted(0, 0, -1, -1)
-        p.fillRect(r, QtGui.QColor(22, 29, 46))
+        p.fillRect(r, QtGui.QColor(46, 32, 21))
         frac = max(0.0, min(1.0, (self._db + 60.0) / 60.0))
         h = int(r.height() * frac)
         grad = QtGui.QLinearGradient(0, r.bottom(), 0, r.top())
-        grad.setColorAt(0.0, QtGui.QColor(77, 163, 255))
-        grad.setColorAt(0.7, QtGui.QColor(124, 196, 255))
+        grad.setColorAt(0.0, QtGui.QColor(176, 122, 58))
+        grad.setColorAt(0.7, QtGui.QColor(233, 185, 106))
         grad.setColorAt(1.0, QtGui.QColor(255, 180, 84))
         p.fillRect(r.left(), r.bottom() - h + 1, r.width() + 1, h, QtGui.QBrush(grad))
         p.end()
@@ -178,6 +183,7 @@ class MixerWindow(QtWidgets.QDialog):
         self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
         self.setStyleSheet(QSS)
         self._strips = {}
+        self._who = Presence(stay=("rest",))
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
@@ -204,6 +210,9 @@ class MixerWindow(QtWidgets.QDialog):
         lay.addLayout(foot)
         for name in FIXED + ("rest",):
             self._strip(name)
+        for name, v in self.main.levels().items():
+            if v:
+                self._strip(name)
         self.sync()
         self.retranslate()
         self.resize(760, 420)
@@ -215,6 +224,7 @@ class MixerWindow(QtWidgets.QDialog):
         s = self._strips.get(name)
         if s is None and name in ORDER:
             s = self._strips[name] = Strip(name, *self._range, self)
+            self._who.add(name)
             at = sum(ORDER.index(n) < ORDER.index(name) for n in self._strips if n != name)
             self._row.insertWidget(at, s)
             s.set_value(self.main.levels().get(name, 0))
@@ -225,9 +235,8 @@ class MixerWindow(QtWidgets.QDialog):
         """Take levels and flags from the main window (they changed there)."""
         levels = self.main.levels()
         solo, mute = self.main.flags("solo"), self.main.flags("mute")
-        for name in levels:                 # a moved fader keeps its strip
-            if levels[name] or name in solo or name in mute:
-                self._strip(name)
+        for name in solo:
+            self._strip(name)
         for name, s in self._strips.items():
             s.set_value(levels.get(name, 0))
             s.set_flags(name in solo, name in mute)
@@ -235,14 +244,17 @@ class MixerWindow(QtWidgets.QDialog):
     def tick(self):
         heard = self.main.engine.meters()
         heard = {("rest" if n == "other" else n): v for n, v in heard.items()}
-        for name, v in heard.items():
-            s = self._strip(name)
+        for name in self._who.update(heard, time.monotonic(), self.main.flags("solo")):
+            s = self._strips.pop(name, None)
             if s is not None:
-                s.set_present(True)
-                s.meter.set_level(v)
+                self._row.removeWidget(s)
+                s.hide()
+                s.deleteLater()
+        for name in list(self._who.quiet):
+            self._strip(name)
         for name, s in self._strips.items():
-            if name not in heard:
-                s.set_present(False)
+            s.set_present(self._who.sounding(name))
+            s.meter.set_level(heard.get(name, 0.0))
 
     def retranslate(self):
         self.setWindowTitle(t("mix.title"))

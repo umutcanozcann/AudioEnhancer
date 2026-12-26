@@ -12,7 +12,9 @@ import time
 
 
 class LeafPacer:
-    SLICE_S = 0.012                 # target GPU burst between two pauses
+    # Target GPU burst between two pauses. Every pause waits for the GPU and
+    # costs ~2 ms of it: at 12 ms a window of 3.5 s of work took 4.2 s.
+    SLICE_S = 0.040
 
     def __init__(self, torch, *models):
         self._sync = torch.cuda.synchronize

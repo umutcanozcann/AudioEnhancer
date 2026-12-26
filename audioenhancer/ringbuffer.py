@@ -86,8 +86,11 @@ class RingBuffer:
         with self._lock:
             ago = min(max(ago, 0), self._count)
             n = min(n, self._count - ago)
-            idx = (self._w - ago - n + np.arange(n)) % self.capacity
-            return self._buf[idx]
+            # Two block copies: the audio callback waits for this lock.
+            a = (self._w - ago - n) % self.capacity
+            if a + n <= self.capacity:
+                return self._buf[a:a + n].copy()
+            return np.concatenate((self._buf[a:], self._buf[:a + n - self.capacity]))
 
     def clear(self):
         with self._lock:

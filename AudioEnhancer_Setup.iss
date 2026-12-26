@@ -1,6 +1,6 @@
 ; AudioEnhancer - Inno Setup script (DSP-only build; AI models downloaded separately)
 #define MyAppName "AudioEnhancer"
-#define MyAppVersion "3.0.1"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "HopeTech"
 #define MyAppExeName "AudioEnhancer.exe"
 #define MyAppURL "https://hopetech.tr/"
@@ -16,7 +16,7 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=installer
-OutputBaseFilename=AudioEnhancer_Kurulum_3.0.1
+OutputBaseFilename=AudioEnhancer_Kurulum_3.1.0
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}

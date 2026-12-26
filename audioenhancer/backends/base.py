@@ -25,6 +25,7 @@ class EnhancerBackend:
     name: str = "base"
     out_rate: int = 96000
     bypass: bool = False
+    backlog: float = 0.0        # seconds of input that wait; set by the engine
     stems: tuple = ()           # names of the parts ``render_stems`` returns
 
     def set_bypass(self, on: bool) -> None:
@@ -45,6 +46,10 @@ class EnhancerBackend:
 
     def set_preset(self, preset) -> None:
         pass
+
+    def set_in_rate(self, rate: int) -> bool:
+        """Switch to a new input rate while running; False if it cannot."""
+        return False
 
     def render(self, block: np.ndarray, ref: np.ndarray | None = None):
         """Like ``process``, but returns ``(wet, dry)``: the enhanced signal and

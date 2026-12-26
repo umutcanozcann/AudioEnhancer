@@ -1,24 +1,23 @@
-"""Blue 'hi-fi' dark theme for AudioEnhancer (QSS + paint colours).
+"""The look of a concert hall: dark wood, warm light, thin brass lines.
 
-Applied at the QApplication level so combos, menus, tooltips and spinboxes all
-inherit the look. Colours mirror the approved design mockup:
-  bg #0a0e16 · panel #111725 · panel2 #161d2e · line #243049
-  text #e8ecf3 · muted #8b94a7 · accent #4da3ff (blue)
+Applied at the QApplication level so combos, menus and tooltips inherit it.
 """
 
 from __future__ import annotations
 
+import os
+
 # ---- palette (shared with meters.py / spectrum.py) ----
-BG        = "#0a0e16"
-PANEL     = "#111725"
-PANEL2    = "#161d2e"
-LINE      = "#243049"
-TEXT      = "#e8ecf3"
-MUT       = "#8b94a7"
-DIM       = "#5b6478"
-ACC       = "#4da3ff"
-ACC_RGB   = (77, 163, 255)
-ACC_SOFT  = (77, 163, 255, 60)
+BG        = "#1b120c"
+PANEL     = "#241810"
+PANEL2    = "#2e2015"
+LINE      = "#5a4127"
+TEXT      = "#f4e3c4"
+MUT       = "#b9a07c"
+DIM       = "#7d6a50"
+ACC       = "#e9b96a"
+FONT_TITLE, FONT_UI = "Sitka Text", "Segoe UI"
+_DIR = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
 
 QSS = f"""
 * {{
@@ -30,15 +29,12 @@ QWidget {{
     background: {BG};
 }}
 QMainWindow, QDialog {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #0f1522, stop:1 #0b101b);
+    background: {BG};
 }}
 
 /* ---------- header ---------- */
 #header {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(255,255,255,0.035), stop:1 rgba(255,255,255,0));
-    border-bottom: 1px solid {LINE};
+    background: {BG};
 }}
 #headerTitle {{
     font-size: 18px; font-weight: 650; color: {TEXT};
@@ -59,7 +55,7 @@ QMainWindow, QDialog {{
 }}
 #statusDot {{
     background: {ACC};
-    border-radius: 8px;
+    border-radius: 3px;
     min-width: 8px; max-width: 8px;
     min-height: 8px; max-height: 8px;
 }}
@@ -68,7 +64,7 @@ QMainWindow, QDialog {{
 QGroupBox {{
     background: {PANEL};
     border: 1px solid {LINE};
-    border-radius: 14px;
+    border-radius: 3px;
     margin-top: 12px;
     padding: 14px 14px 12px 14px;
     font-weight: 600;
@@ -86,13 +82,12 @@ QGroupBox::title {{
 #card {{
     background: {PANEL};
     border: 1px solid {LINE};
-    border-radius: 14px;
+    border-radius: 3px;
 }}
 #cardTitle {{
-    color: {MUT};
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 1.5px;
+    color: {TEXT};
+    font-family: "{FONT_TITLE}", Georgia, serif;
+    font-size: 17px;
 }}
 
 /* ---------- labels / fields ---------- */
@@ -114,14 +109,14 @@ QLabel {{
 QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {{
     background: {PANEL2};
     border: 1px solid {LINE};
-    border-radius: 10px;
+    border-radius: 3px;
     padding: 8px 12px;
     min-height: 18px;       /* never squeezed below one line of text */
     selection-background-color: {ACC};
-    selection-color: #04101f;
+    selection-color: #1b120c;
 }}
 QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover {{
-    border-color: #33405a;
+    border-color: #8a6a40;
 }}
 QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus, QLineEdit:focus {{
     border-color: {ACC};
@@ -130,18 +125,12 @@ QComboBox::drop-down {{
     border: 0;
     width: 26px;
 }}
-QComboBox::down-arrow {{
-    image: none;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 5px solid {MUT};
-    margin-right: 10px;
-}}
+QComboBox::down-arrow {{ image: url("{_DIR}/arrow-down.png"); width: 14px; height: 14px; margin-right: 8px; }}
 QComboBox QAbstractItemView {{
     background: {PANEL2};
     border: 1px solid {LINE};
-    border-radius: 10px;
-    selection-background-color: #1d3a5f;
+    border-radius: 3px;
+    selection-background-color: #5a4127;
     selection-color: {TEXT};
     outline: 0;
     padding: 4px;
@@ -152,18 +141,8 @@ QSpinBox::up-button, QSpinBox::down-button {{
     border: 1px solid {LINE};
     width: 18px;
 }}
-QDoubleSpinBox::up-arrow, QSpinBox::up-arrow {{
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-bottom: 5px solid {MUT};
-    width: 0; height: 0;
-}}
-QDoubleSpinBox::down-arrow, QSpinBox::down-arrow {{
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 5px solid {MUT};
-    width: 0; height: 0;
-}}
+QDoubleSpinBox::up-arrow, QSpinBox::up-arrow {{ image: url("{_DIR}/arrow-up.png"); width: 10px; height: 10px; }}
+QDoubleSpinBox::down-arrow, QSpinBox::down-arrow {{ image: url("{_DIR}/arrow-down.png"); width: 10px; height: 10px; }}
 
 /* ---------- sliders ---------- */
 QSlider {{ background: transparent; min-height: 22px; }}
@@ -172,7 +151,7 @@ QSlider::groove:horizontal {{
 }}
 QSlider::sub-page:horizontal {{ background: {ACC}; border-radius: 2px; }}
 QSlider::handle:horizontal {{
-    background: {TEXT}; width: 16px; margin: -6px 0; border-radius: 8px;
+    background: {TEXT}; width: 16px; margin: -6px 0; border-radius: 3px;
 }}
 QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {ACC}; }}
 
@@ -180,33 +159,29 @@ QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background
 QPushButton {{
     background: {PANEL2};
     border: 1px solid {LINE};
-    border-radius: 10px;
+    border-radius: 3px;
     padding: 9px 16px;
     color: {TEXT};
 }}
 QPushButton:hover {{
-    border-color: #33405a;
-    background: #1b2230;
+    border-color: #8a6a40;
+    background: #3a2a1b;
 }}
 QPushButton:pressed {{
-    background: #161d2e;
+    background: #2e2015;
 }}
 QPushButton:disabled {{
     color: {DIM};
-    border-color: #1c2436;
+    border-color: #3a2a1b;
 }}
 #btnPrimary {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #4da3ff, stop:1 #2f7fe0);
-    color: #04101f;
-    font-weight: 650;
-    border: 1px solid #4da3ff;
-    border-radius: 10px;
+    background: {TEXT}; color: {BG}; border: 1px solid {TEXT}; font-weight: 600;
 }}
-#btnPrimary:hover {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #5cadff, stop:1 #3a8ae8);
-}}
+#btnPrimary:hover {{ background: #fff2d8; }}
+#btnPrimary:focus {{ border-color: {ACC}; }}
+#btnOriginal:checked {{ background: {ACC}; color: {BG}; border-color: {ACC}; font-weight: 600; }}
+#pageTitle {{ font-family: "{FONT_TITLE}", Georgia, serif; font-size: 25px; color: {TEXT}; }}
+#foot {{ font-size: 12.5px; color: {MUT}; }}
 #btnBypass {{
     background: {PANEL2};
     border: 1px solid {LINE};
@@ -220,9 +195,9 @@ QPushButton:disabled {{
 
 /* ---------- status box ---------- */
 #statusBox {{
-    background: #0d1320;
+    background: #160e08;
     border: 1px solid {LINE};
-    border-radius: 10px;
+    border-radius: 3px;
     padding: 8px;
     font-family: "Consolas", "Courier New", monospace;
     font-size: 12.5px;
@@ -235,12 +210,12 @@ QScrollBar:vertical {{
     border-radius: 5px;
 }}
 QScrollBar::handle:vertical {{
-    background: #2a3550;
+    background: #5a4127;
     border-radius: 5px;
     min-height: 30px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: #33405a;
+    background: #8a6a40;
 }}
 QScrollBar::add-line, QScrollBar::sub-line {{
     height: 0;
@@ -248,11 +223,14 @@ QScrollBar::add-line, QScrollBar::sub-line {{
 QScrollBar::add-page, QScrollBar::sub-page {{
     background: none;
 }}
+QMenu {{ background: {PANEL2}; border: 1px solid {LINE}; padding: 4px; }}
+QMenu::item {{ padding: 7px 26px 7px 24px; }}
+QMenu::item:selected {{ background: {LINE}; }}
 QToolTip {{
     background: {PANEL2};
     color: {TEXT};
     border: 1px solid {LINE};
-    border-radius: 8px;
+    border-radius: 3px;
     padding: 6px 10px;
 }}
 """

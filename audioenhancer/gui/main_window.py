@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import time
 import threading
+from functools import partial
 
-import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .. import __version__, audio_devices as devs, updates
+from .. import __version__, audio_devices as devs, progress, updates
 from ..backends import AIBackend, ApolloBackend, DSPBackend, OrchestraBackend
 from ..backends import mega_install, orchestra_install
 from ..backends.apollo_model import is_installed as apollo_installed
@@ -20,14 +21,17 @@ except ImportError:
     def delimiter_installed(*_a, **_k):
         return False
 from ..config import Config
+from ..dsp import pan
 from ..dsp import default_presets
 from ..engine import Engine, probe_output_rate
+from ..model_host import RemoteBackend
 from ..toast import notify
 from . import icon
 from .i18n import t, set_lang, get_lang
 from .meters import LevelMeter
 from .mixer import MixerWindow
-from .spectrum import FPS, SpectrumView
+from .spectrum import SpectrumView
+from .stage import StageView
 from .toggle import Toggle
 
 
@@ -80,11 +84,16 @@ APOLLO_VARIANT_ITEMS = [
     ("apv.original", "original"),
 ]
 OUT_RATE_ITEMS = [("rate.96", 96000), ("rate.192", 192000)]
+VCARD_RATE_ITEMS = [("vr.auto", 0), ("vr.44", 44100), ("vr.48", 48000),
+                    ("vr.88", 88200), ("vr.96", 96000)]
 BUFFER_ITEMS = [
     ("buf.low", "low"),
     ("buf.norm", "normal"),
     ("buf.safe", "safe"),
 ]
+
+
+DEPTHS = {"off": 0.0, "light": 0.5, "strong": 1.0}      # see dsp/space.py
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -97,6 +106,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.engine = Engine()
         self._run_rate = cfg.out_rate   # rate the DAC really runs at
         self.presets = default_presets()
+        self._starting = self._cancel = False
+        self._progress = None
         self._sources: list[devs.Device] = []
         self._outputs: list[devs.Device] = []
         self._allow_close = False
@@ -118,7 +129,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._spec_timer = QtCore.QTimer(self)
         self._spec_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._spec_timer.timeout.connect(self._tick_spectrum)
-        self._spec_timer.start(1000 // FPS)
+        self._spec_timer.start(self.spectrum.refresh_ms())
+        self._frame = 0
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(40)  # ~25 Hz UI refresh
@@ -151,64 +163,46 @@ class MainWindow(QtWidgets.QMainWindow):
         header = QtWidgets.QWidget()
         header.setObjectName("header")
         hlay = QtWidgets.QHBoxLayout(header)
-        hlay.setContentsMargins(20, 14, 20, 14)
-        hlay.setSpacing(14)
-
-        logo = QtWidgets.QLabel()
-        ratio = self.devicePixelRatioF()
-        pm = icon.pixmap(round(46 * ratio))
-        pm.setDevicePixelRatio(ratio)
-        logo.setPixmap(pm)
-        logo.setFixedSize(46, 46)
-        hlay.addWidget(logo)
-
-        tbox = QtWidgets.QVBoxLayout()
-        tbox.setSpacing(1)
-        title = QtWidgets.QLabel("Audio<b>Enhancer</b>")
-        title.setObjectName("headerTitle")
-        title.setTextFormat(QtCore.Qt.RichText)
-        sub = QtWidgets.QLabel(t("app.subtitle"))
-        sub.setObjectName("headerSub")
-        self._tl.append((sub, "app.subtitle"))
-        tbox.addWidget(title)
-        tbox.addWidget(sub)
-        hlay.addLayout(tbox)
-        hlay.addStretch(1)
+        hlay.setContentsMargins(26, 14, 24, 8)
+        hlay.setSpacing(10)
+        self.lbl_page = QtWidgets.QLabel(t("page.stage"))
+        self.lbl_page.setObjectName("pageTitle")
+        hlay.addWidget(self.lbl_page)
+        self.lbl_tip = QtWidgets.QLabel(t("stage.tip"))
+        self.lbl_tip.setObjectName("foot")
+        self.lbl_tip.setWordWrap(True)
+        self._tl.append((self.lbl_tip, "stage.tip"))
+        keep = self.lbl_tip.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)
+        self.lbl_tip.setSizePolicy(keep)
+        hlay.addSpacing(16)
+        hlay.addWidget(self.lbl_tip, 1)
+        hlay.addSpacing(16)
 
         # language selector (items are language names - never translated)
         self.cbo_lang = QtWidgets.QComboBox()
         self.cbo_lang.addItem("T\u00fcrk\u00e7e", "tr")
         self.cbo_lang.addItem("English", "en")
         self.cbo_lang.setCurrentIndex(0 if get_lang() == "tr" else 1)
-        self.cbo_lang.setFixedWidth(96)
-        self.cbo_lang.setToolTip("Dil / Language")
-        hlay.addWidget(self.cbo_lang)
-
-        self.lbl_run = QtWidgets.QLabel(t("run.stopped"))
-        self.lbl_run.setObjectName("statusPill")
-        hlay.addWidget(self.lbl_run)
-
-        self.btn_toggle = QtWidgets.QPushButton(t("btn.start"))
-        self.btn_toggle.setObjectName("btnPrimary")
-        self.btn_toggle.setMinimumHeight(40)
-        self.btn_toggle.setMinimumWidth(118)
-        self.btn_toggle.setCursor(QtCore.Qt.PointingHandCursor)
-        hlay.addWidget(self.btn_toggle)
 
         self.btn_bypass = QtWidgets.QPushButton(t("btn.bypass.off"))
-        self.btn_bypass.setMinimumHeight(40)
+        self.btn_bypass.setObjectName("btnOriginal")
         self.btn_bypass.setCheckable(True)
         self._tt.append((self.btn_bypass, "tip.bypass"))
         self.btn_bypass.setToolTip(t("tip.bypass"))
         self._style_bypass(False)
         hlay.addWidget(self.btn_bypass)
 
+        self.btn_toggle = QtWidgets.QPushButton(t("btn.start"))
+        self.btn_toggle.setObjectName("btnPrimary")
+        self.btn_toggle.setMinimumWidth(104)
+        hlay.addWidget(self.btn_toggle)
         outer.addWidget(header)
 
         # ---------------- body (two columns) ----------------
         body = QtWidgets.QWidget()
         blay = QtWidgets.QHBoxLayout(body)
-        blay.setContentsMargins(18, 16, 18, 14)
+        blay.setContentsMargins(26, 6, 22, 14)
         blay.setSpacing(16)
         left = QtWidgets.QVBoxLayout(); left.setSpacing(14)
         right = QtWidgets.QVBoxLayout(); right.setSpacing(14)
@@ -297,6 +291,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if not apollo_installed(variant="original"):
             self.chk_forward.setEnabled(False)
 
+        self.cbo_depth = QtWidgets.QComboBox()
+        self._fill_combo(self.cbo_depth, [("depth." + k, k) for k in DEPTHS])
+        self.cbo_depth.setToolTip(t("tip.depth"))
+        self._tt.append((self.cbo_depth, "tip.depth"))
+        self.chk_guess = Toggle(t("chk.guess"))
+        self.chk_guess.setToolTip(t("tip.guess"))
+        self._tl.append((self.chk_guess, "chk.guess"))
+        self._tt.append((self.chk_guess, "tip.guess"))
         self.chk_split = Toggle(t("chk.split"))     # its model is fetched on first use
         self.chk_split.setToolTip(t("tip.split"))
         self._tl.append((self.chk_split, "chk.split"))
@@ -315,6 +317,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.cbo_rate = QtWidgets.QComboBox()
         self._fill_combo(self.cbo_rate, OUT_RATE_ITEMS)
+        self.cbo_vcard = QtWidgets.QComboBox()
+        self._fill_combo(self.cbo_vcard, VCARD_RATE_ITEMS)
+        self.cbo_vcard.setToolTip(t("tip.vcard_rate"))
+        self._tt.append((self.cbo_vcard, "tip.vcard_rate"))
 
         btn_refresh = QtWidgets.QPushButton(t("btn.refresh"))
         self._tl.append((btn_refresh, "btn.refresh"))
@@ -326,6 +332,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.meter_in = LevelMeter("IN ")
         self.meter_out = LevelMeter("OUT")
+        self.stage = StageView(self, STEM_MIN, STEM_MAX)
+        self.stage.setToolTip("")
         self.spectrum = SpectrumView()
 
         self.lbl_status = QtWidgets.QLabel(t("st.stopped"))
@@ -338,6 +346,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # ----- routing card -----
         f, v = card("card.routing")
         field(v, "f.source", self._wrap(src_row))
+        field(v, "f.vcard_rate", self.cbo_vcard)
         field(v, "f.output", self.cbo_output)
         pair(v, ("f.out_rate", self.cbo_rate), ("f.buffer", self.cbo_buffer))
         v.addWidget(self.chk_excl)
@@ -347,6 +356,8 @@ class MainWindow(QtWidgets.QMainWindow):
         f, v = card("card.processing")
         field(v, "f.backend", self.cbo_backend)
         pair(v, ("f.preset", self.cbo_preset), ("f.ai_effect", self.spin_ai_gain))
+        field(v, "f.depth", self.cbo_depth)
+        v.addWidget(self.chk_guess)
         v.addWidget(self.chk_forward)
         v.addWidget(self.chk_split)
         v.addWidget(self.chk_polish)
@@ -379,6 +390,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._faders = {}
         self._lv = {}               # instrument -> fader position, in half dB
         self._flags = {"solo": set(), "mute": set()}
+        self._pans = {}             # instrument -> its place, -1 left .. +1 right
+        self._heights = {}          # instrument -> -1 below .. +1 above, chosen by hand
+        self._offsets = {}          # what that takes at the moment (see _apply_pans)
         self._mixer = None
         for row, name in enumerate(STEMS):
             lb = QtWidgets.QLabel(t("stem." + name))
@@ -417,7 +431,10 @@ class MainWindow(QtWidgets.QMainWindow):
         right.addWidget(f)
         self.card_stems = f
 
-        right.addWidget(self.lbl_status)
+        f, v = card("card.status")
+        v.addWidget(self.lbl_status)
+        field(v, "f.language", self.cbo_lang)
+        right.addWidget(f)
         right.addStretch(1)
 
         blay.addLayout(left, 5)
@@ -430,15 +447,26 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         scroll.setWidget(body)
         self._scroll = scroll
-        outer.addWidget(scroll, 3)
+        self._pages = QtWidgets.QStackedWidget()
+        self._pages.addWidget(self.stage)
+        self._pages.addWidget(scroll)
+        outer.addWidget(self._pages, 1)
 
-        # ----- spectrum: full width, always in view -----
-        f, v = card("card.spectrum")
-        v.addWidget(self.spectrum)
-        foot = QtWidgets.QVBoxLayout()
-        foot.setContentsMargins(18, 0, 18, 18)
-        foot.addWidget(f)
-        outer.addLayout(foot, 1)
+        # ----- foot: state, spectrum, the way to the settings -----
+        foot = QtWidgets.QHBoxLayout()
+        foot.setContentsMargins(26, 6, 24, 14)
+        foot.setSpacing(18)
+        self.lbl_foot = QtWidgets.QLabel()
+        self.lbl_foot.setObjectName("foot")
+        self.lbl_foot.setFixedWidth(166)
+        foot.addWidget(self.lbl_foot, 0, QtCore.Qt.AlignBottom)
+        foot.addWidget(self.spectrum, 1)
+        self.btn_page = QtWidgets.QPushButton(t("page.settings"))
+        self.btn_page.setMinimumWidth(122)
+        self.btn_page.clicked.connect(
+            lambda: self._show_page(1 - self._pages.currentIndex()))
+        foot.addWidget(self.btn_page, 0, QtCore.Qt.AlignBottom)
+        outer.addLayout(foot)
 
         # ---------------- signals ----------------
         self.cbo_preset.currentTextChanged.connect(self._on_preset_changed)
@@ -448,7 +476,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_ai_quality.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.chk_polish.stateChanged.connect(self._on_ai_setting_changed)
         self.chk_forward.stateChanged.connect(self._on_ai_setting_changed)
+        self.cbo_depth.currentIndexChanged.connect(self._apply_space)
         self.chk_split.stateChanged.connect(self._on_ai_setting_changed)
+        self.chk_guess.stateChanged.connect(self._on_guess_changed)
         self.chk_delim.stateChanged.connect(self._on_delim_changed)
         self.cbo_apollo.currentIndexChanged.connect(self._on_ai_setting_changed)
         self.cbo_apollo_model.currentIndexChanged.connect(self._on_ai_setting_changed)
@@ -460,11 +490,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_lang.currentIndexChanged.connect(self._on_language_changed)
         self.chk_excl.stateChanged.connect(self._on_setting_changed)
         self.cbo_source.currentIndexChanged.connect(self._on_setting_changed)
+        self.cbo_vcard.currentIndexChanged.connect(self._on_vcard_rate)
         self.cbo_output.currentIndexChanged.connect(self._on_setting_changed)
         QtWidgets.QShortcut(QtGui.QKeySequence("B"), self,
                             activated=self.btn_bypass.toggle)
         self.setWindowTitle(t("win.title"))
-        self._fit_window(1035, 976)
+        self._fit_window(1120, 800)
 
     # ------------------------------------------------------------------ #
     # i18n helpers
@@ -480,11 +511,11 @@ class MainWindow(QtWidgets.QMainWindow):
         combo.clear()
         for key, data in items:
             combo.addItem(t(key), data)
-        combo.blockSignals(False)
         if cur is not None:
             i = combo.findData(cur)
             if i >= 0:
                 combo.setCurrentIndex(i)
+        combo.blockSignals(False)       # the same choice in other words is no change
         for idx, (c, _it) in enumerate(self._combo_items):
             if c is combo:
                 self._combo_items[idx] = (combo, items)
@@ -544,12 +575,73 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_levels()
         self._fader_save.start()
 
+    def pans(self) -> dict:
+        return self._pans
+
+    def set_pan(self, name: str, place):
+        """Put an instrument at ``place`` between the speakers (-1..+1) and keep
+        it there, whatever the recording does; None gives it back to the music."""
+        if place is None:
+            self._pans.pop(name, None)
+        else:
+            self._pans[name] = max(-1.0, min(1.0, float(place)))
+        self._apply_pans()
+        self._fader_save.start()
+
+    def _apply_pans(self):
+        """Places -> offsets. How far an instrument has to be moved depends on
+        where the music has it now, so this is repeated a few times a second."""
+        rest, sides, new = self.rest_name(), self.engine.sides(), {}
+        for n, place in self._pans.items():
+            key = "other" if n == rest else n
+            st = sides.get(key)
+            old = self._offsets.get(key, 0.0)
+            if st is not None and st[0] + st[1] > 1e-6:
+                off = pan.offset_for(st, place)
+                new[key] = off if abs(off - old) > 0.01 or not off else old
+            else:
+                new[key] = old      # silent: leave it as it was
+        if new != self._offsets:
+            self._offsets = new
+            self.engine.set_pans(new)
+
+    def heights(self) -> dict:
+        return self._heights
+
+    def set_height(self, name: str, h: float):
+        if h:
+            self._heights[name] = max(-1.0, min(1.0, float(h)))
+        else:
+            self._heights.pop(name, None)
+        self._apply_space()
+
+    def _apply_space(self, *_a):
+        """Depth and heights; mixed at the DAC, so they are heard at once."""
+        rest = self.rest_name()
+        self.engine.set_space(DEPTHS.get(self.cbo_depth.currentData(), 0.0),
+                              {("other" if n == rest else n): h
+                               for n, h in self._heights.items()})
+        self._fader_save.start()
+
+    def _on_guess_changed(self, *_a):
+        self.engine.guess_depth = self.chk_guess.isChecked()
+        self.engine.depths()                    # tells the model program at once
+        self._save_cfg()
+
+    def rest_name(self) -> str:
+        """'rest' when single instruments are taken out of 'other'."""
+        return "rest" if self.chk_split.isChecked() and mixer_installed() else "other"
+
     def set_flag(self, kind: str, name: str, on: bool):
         (self._flags[kind].add if on else self._flags[kind].discard)(name)
         self._apply_levels()
 
     def reset_levels(self):
         self._lv = {n: 0 for n in self._lv}
+        self._pans.clear()
+        self._heights.clear()
+        self._apply_pans()
+        self._apply_space()
         for kind in self._flags:
             self._flags[kind].clear()
         self._reset_faders()
@@ -594,8 +686,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self._mixer.raise_()
         self._mixer.activateWindow()
 
+    def _on_vcard_rate(self, *_a):
+        """Shared-mode rate of the virtual card; takes effect while running."""
+        rate = self.cbo_vcard.currentData() or 0
+        self.engine.vcard_policy = rate
+        card = getattr(self.engine, "_vcard", None)
+        if card is not None:
+            card.shared_policy = rate
+        self._save_cfg()
+
+    def _update_vcard_row(self):
+        src = self._dev_by_id(self._sources, self.cbo_source.currentData())
+        show = src is not None and src.backend == "vcard"
+        self.cbo_vcard.setVisible(show)
+        self._labels[self.cbo_vcard].setVisible(show)
+
     def _on_setting_changed(self, *_a):
         """Any on-screen setting persists immediately (survives restart)."""
+        self._update_vcard_row()
         self._update_output_enabled()
         self._save_cfg()
 
@@ -615,6 +723,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._on_fader()
         if getattr(self, "_mixer", None) is not None:
             self._mixer.retranslate()
+        if hasattr(self, "_pages"):
+            self._show_page(self._pages.currentIndex())
         # de-limiter checkbox has a distinct 'model missing' label
         if hasattr(self, "chk_delim"):
             self.chk_delim.setText(
@@ -649,20 +759,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "tray"):
             self.tray.setIcon(self._icons["off" if not running else
                                           "bypass" if bypass else "on"])
-        if not hasattr(self, "lbl_run"):
-            return
-        if not running:
-            self.lbl_run.setText(t("run.stopped"))
-            self.lbl_run.setStyleSheet("")
-        elif bypass:
-            self.lbl_run.setText(t("run.bypass"))
-            self.lbl_run.setStyleSheet("color:#ffb35c;")
-        else:
-            self.lbl_run.setText(t("run.running"))
-            self.lbl_run.setStyleSheet("color:#4da3ff;")
-
     def showEvent(self, ev):
         super().showEvent(ev)
+        self._spec_timer.setInterval(self.spectrum.refresh_ms())
         if getattr(self, "_dark_tb_done", False):
             return
         self._dark_tb_done = True
@@ -683,8 +782,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """Full stylesheet for the status box. _tick() used to set only
         'color:...', which wiped the background/border/font every frame and
         left the text unreadable - always set the whole sheet."""
-        return (f"color:{color}; background:#0d1320; border:1px solid #243049;"
-                "border-radius:10px; padding:8px; font-size:12.5px;"
+        return (f"color:{color}; background:#160e08; border:1px solid #5a4127;"
+                "border-radius:3px; padding:8px; font-size:12.5px;"
                 "font-family:'Consolas','Courier New',monospace;")
 
     @staticmethod
@@ -700,7 +799,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # after startup (e.g. VB-CABLE) shows up. Only safe while stopped.
         if not self.engine.is_running():
             devs.refresh()
-        self._sources = devs.all_sources()
+        self._sources = devs.all_sources(getattr(self.cfg, "vcard_rate", 44100))
         self._outputs = devs.list_outputs()
         prev_src = self.cbo_source.currentData()
         prev_out = self.cbo_output.currentData()
@@ -708,7 +807,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cbo_output.blockSignals(True)
         self.cbo_source.clear()
         for d in self._sources:
-            if d.is_vbcable:
+            if d.backend == "vcard":
+                tag = "  [" + t("src.virtual") + "]"
+            elif d.is_vbcable:
                 tag = "  [VB-CABLE]"
             elif d.kind == "loopback":
                 tag = "  [loopback]"
@@ -729,6 +830,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cbo_output.setCurrentIndex(0)
         self.cbo_source.blockSignals(False)
         self.cbo_output.blockSignals(False)
+        self._update_vcard_row()
         self._update_output_enabled()
         self._populate_backends()
 
@@ -794,6 +896,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cbo_rate.blockSignals(False)
         self._select_by_data(self.cbo_source, src_id)
         self._select_by_data(self.cbo_output, out_id)
+        self._select_by_data(self.cbo_vcard, self.cfg.vcard_rate)
+        self.engine.vcard_policy = self.cbo_vcard.currentData() or 0
+        self._update_vcard_row()
         i = self.cbo_preset.findText(self.cfg.preset)
         if i >= 0:
             self.cbo_preset.setCurrentIndex(i)
@@ -805,7 +910,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_forward.setChecked(self.cfg.orchestra_forward
                                     and self.chk_forward.isEnabled())
         self.chk_split.setChecked(bool(self.cfg.orchestra_split))
+        self.chk_guess.setChecked(bool(self.cfg.stage_guess))
+        self.engine.guess_depth = self.chk_guess.isChecked()
         saved = self.cfg.stem_levels if isinstance(self.cfg.stem_levels, dict) else {}
+        for name, d in (self.cfg.stem_places if isinstance(self.cfg.stem_places, dict)
+                        else {}).items():
+            if isinstance(d, (int, float)) and d and -1.0 <= d <= 1.0:
+                self._pans[str(name)] = float(d)
+        self._apply_pans()
+        for name, h in (self.cfg.stem_heights if isinstance(self.cfg.stem_heights, dict)
+                        else {}).items():
+            if isinstance(h, (int, float)) and h and -1.0 <= h <= 1.0:
+                self._heights[str(name)] = float(h)
+        self.cbo_depth.setCurrentIndex(max(0, self.cbo_depth.findData(self.cfg.stage_depth)))
+        self._apply_space()
         for name in INSTRUMENTS + ("rest",):
             try:
                 v = round(2 * float(saved.get(name, 0.0)))
@@ -857,37 +975,46 @@ class MainWindow(QtWidgets.QMainWindow):
         return None
 
     # ------------------------------------------------------------------ #
-    def _build_backend(self, source):
-        inner = self._build_inner(source)
-        if DeLimiterStage is None or not (self.chk_delim.isChecked()
-                                          and self.chk_delim.isEnabled()):
+    def _plan_backend(self, source):
+        """Read the settings now; the function returned builds the backend. It
+        may run in another thread: it touches no widget."""
+        inner = self._plan_inner(source)
+        delim = (DeLimiterStage is not None and self.chk_delim.isChecked()
+                 and self.chk_delim.isEnabled())
+        rate, channels = source.default_samplerate, self.cfg.channels
+        if self.cbo_backend.currentData() == "orchestra":
+            # By far the heaviest: it gets a program of its own.
+            return partial(RemoteBackend, {
+                "orchestra": inner.keywords,
+                "delimiter": {"in_rate": rate, "channels": channels} if delim else None},
+                cancelled=lambda: self._cancel)
+        if not delim:
             return inner
-        if not inner.is_available():
-            return inner
-        self._set_status(t("st.loading_delim"))
-        QtWidgets.QApplication.processEvents()
-        return DeLimiterStage(inner, in_rate=source.default_samplerate,
-                              channels=self.cfg.channels)
 
-    def _build_inner(self, source):
+        def build():
+            be = inner()
+            if not be.is_available():
+                return be
+            progress.step("delimiter")
+            return DeLimiterStage(be, in_rate=rate, channels=channels)
+        return build
+
+    def _plan_inner(self, source):
         preset =self.presets[self.cbo_preset.currentText()]
         mode, cutoff = AI_MODES.get(self.cbo_ai_mode.currentData() or "top15",
                                     AI_MODES["top15"])
         if self.cbo_backend.currentData() == "orchestra":
-            self._set_status(t("st.loading_orchestra"))
-            QtWidgets.QApplication.processEvents()
-            return OrchestraBackend(in_rate=source.default_samplerate,
+            return partial(OrchestraBackend, in_rate=source.default_samplerate,
                                     out_rate=self._run_rate,
                                     channels=self.cfg.channels,
                                     blend=min(1.0, self.spin_ai_gain.value()),
                                     polish=self.chk_polish.isChecked(),
-                                    pace=0.9,
+                                    pace=0.85,
                                     forward=self.chk_forward.isChecked(),
-                                    split=self.chk_split.isChecked())
+                                    split=self.chk_split.isChecked(),
+                                    dehiss=bool(self.cfg.dehiss))
         if self.cbo_backend.currentData() == "apollo":
-            self._set_status(t("st.loading_apollo"))
-            QtWidgets.QApplication.processEvents()
-            return ApolloBackend(in_rate=source.default_samplerate,
+            return partial(ApolloBackend, in_rate=source.default_samplerate,
                                  out_rate=self._run_rate,
                                  channels=self.cfg.channels,
                                  profile=self.cbo_apollo.currentData() or "balanced",
@@ -896,11 +1023,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                  polish=self.chk_polish.isChecked(),
                                  pace=0.6)
         if self.cbo_backend.currentData() == "ai":
-            # Loading the model takes ~15 s; tell the user instead of freezing
-            # silently.
-            self._set_status(t("st.loading_ai"))
-            QtWidgets.QApplication.processEvents()
-            return AIBackend(in_rate=source.default_samplerate,
+            return partial(AIBackend, in_rate=source.default_samplerate,
                              out_rate=self._run_rate,
                              channels=self.cfg.channels,
                              quality=self.cbo_ai_quality.currentData() or "standard",
@@ -909,10 +1032,14 @@ class MainWindow(QtWidgets.QMainWindow):
                              polish=self.chk_polish.isChecked(),
                              brightness=self.cbo_ai_bright.currentData() or "half",
                              pace=0.6)
-        return DSPBackend(preset, source.default_samplerate,
+        return partial(DSPBackend, preset, source.default_samplerate,
                           self._run_rate, self.cfg.channels)
 
     def _toggle(self):
+        if self._starting:              # pressed again while it starts: give up
+            self._cancel = True
+            self.engine._running = False
+            return
         if self.engine.is_running():
             self._stop()
         else:
@@ -943,21 +1070,73 @@ class MainWindow(QtWidgets.QMainWindow):
             self.chk_split.setChecked(False)
             self.chk_split.blockSignals(False)
             self._apply_levels()
+        key = "|".join(str(x) for x in (
+            self.cbo_backend.currentData(), self.chk_forward.isChecked(),
+            self.chk_split.isChecked(), self.chk_delim.isChecked(),
+            self.cbo_ai_quality.currentData(), self.cbo_apollo.currentData()))
+        times = self.cfg.load_times if isinstance(self.cfg.load_times, dict) else {}
+        self._starting, self._cancel = True, False
+        self._body.setEnabled(False)
+        self._show_page(0)
+        self.btn_toggle.setText(t("btn.cancel"))
+        try:
+            with progress.Progress(times.get(key)) as self._progress:
+                ok = self._start_steps(source, output)
+        finally:
+            took, self._progress = self._progress.took, None
+            self._starting = False
+            self._body.setEnabled(True)
+            self.btn_toggle.setText(t("btn.stop" if self.engine.is_running() else "btn.start"))
+        if self._cancel:
+            self._stop()
+            return
+        if ok:
+            self.cfg.load_times = {**times, key: {k: round(v, 2) for k, v in took.items()}}
+            self._save_cfg()
+            notify("AudioEnhancer", t("notify.started"))
+
+    def _wait(self):
+        """Let the window live for a moment while something else works."""
+        QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 15)
+
+    def _start_steps(self, source, output) -> bool:
         # Ask the DAC what it really runs at before building the backend: the
         # whole chain has to produce audio at that rate.
+        progress.step("probe")
         self._set_status(t("st.probe"))
-        QtWidgets.QApplication.processEvents()
+        self._wait()
         try:
             self._run_rate = probe_output_rate(
                 output, self.cfg.out_rate, self.cfg.channels,
                 self.chk_excl.isChecked())
         except Exception as e:
             self._set_status(t("st.failed", err=e))
-            return
-        backend = self._build_backend(source)
-        if not backend.is_available():
-            self._set_status(backend.unavailable_reason)
-            return
+            return False
+        self._set_status(t("st.loading"))
+        build, box = self._plan_backend(source), {}
+
+        def work():
+            try:
+                box["backend"] = build()
+            except Exception as e:  # noqa: BLE001
+                box["error"] = e
+        progress.step("load")
+        worker = threading.Thread(target=work, daemon=True, name="load-models")
+        worker.start()
+        while worker.is_alive():
+            self._wait()
+            worker.join(0.004)
+        backend = box.get("backend")
+        if backend is None:
+            self._set_status(t("st.failed", err=box.get("error")))
+            return False
+        if self._cancel or not backend.is_available():
+            if not self._cancel:
+                self._set_status(backend.unavailable_reason)
+            backend.close()
+            return False
+        progress.step("fill")
+        self._set_status(t("st.filling"))
         lat, prefill, proc_block = BUFFER_PROFILES.get(
             self.cbo_buffer.currentData(), BUFFER_PROFILES["normal"])
         # A windowed AI backend emits nothing for ~one hop and then delivers a
@@ -965,7 +1144,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # ring underruns once per hop. Scale them off the model's window.
         ring_seconds = 2.0
         if backend.latency_ms > 0:
-            prefill = max(prefill, int(backend.latency_ms * 1.75))
+            # Two bursts of the model: at least one of them is always in reserve.
+            prefill = max(prefill, int(backend.latency_ms * 1.45))
             lat = max(lat, 0.30)
             # hop = 0.75 * window; the ring must hold the prefill plus a couple
             # of bursts, otherwise a big window overflows it and drops audio.
@@ -979,15 +1159,15 @@ class MainWindow(QtWidgets.QMainWindow):
                               channels=self.cfg.channels,
                               proc_block=proc_block,
                               out_latency=lat, prefill_ms=prefill,
-                              ring_seconds=ring_seconds)
+                              ring_seconds=ring_seconds, waiting=self._wait)
         except Exception as e:
             self._set_status(t("st.failed", err=e))
-            return
+            return False
+        if not self.engine.is_running():
+            return False
         self.engine.stats.extra["backend_latency_ms"] = backend.latency_ms
-        self.btn_toggle.setText(t("btn.stop"))
         self._set_run_state(True, self.btn_bypass.isChecked())
-        self._save_cfg()
-        notify("AudioEnhancer", t("notify.started"))
+        return True
 
     def _install_orchestra(self) -> bool:
         """Licence notice, then the download the user agreed to."""
@@ -1073,13 +1253,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _stop(self):
         self.engine.stop()
+        self.lbl_status.setText(t("st.stopped"))
+        self.stage.clear()
+        self.spectrum.clear()
         self.btn_toggle.setText(t("btn.start"))
         self._set_run_state(False)
 
     def _style_bypass(self, on: bool):
-        self.btn_bypass.setStyleSheet(
-            "QPushButton{background:#a8620f;color:#fff;font-weight:bold;"
-            "border-radius:4px;}" if on else "")
         self.btn_bypass.setText(t("btn.bypass.on") if on else t("btn.bypass.off"))
 
     def _on_bypass(self, on: bool):
@@ -1110,7 +1290,7 @@ class MainWindow(QtWidgets.QMainWindow):
             be.set_shaping(mode=mode, hf_cutoff=cutoff,
                            hf_gain=self.spin_ai_gain.value(),
                            brightness=self.cbo_ai_bright.currentData() or "half")
-        elif self.engine.is_running() and isinstance(be, ApolloBackend):
+        elif self.engine.is_running() and isinstance(be, (ApolloBackend, RemoteBackend)):
             be.set_shaping(blend=min(1.0, self.spin_ai_gain.value()))
         self._update_bright_enabled()
         self._save_cfg()
@@ -1157,6 +1337,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.card_ai.setVisible(is_ai or is_ap)
         self.chk_forward.setVisible(which == "orchestra")
         self.chk_split.setVisible(which == "orchestra")
+        self.chk_guess.setVisible(which == "orchestra")
+        self.cbo_depth.setVisible(which == "orchestra")
+        self._labels[self.cbo_depth].setVisible(which == "orchestra")
         self.card_stems.setVisible(which == "orchestra")
         self.cbo_apollo.setEnabled(is_ap)
         self.cbo_apollo_model.setEnabled(is_ap)
@@ -1183,13 +1366,78 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------------ #
     def _tick_spectrum(self):
-        if self.engine.is_running() and self.isVisible() and not self.isMinimized():
-            self.spectrum.set_data(*self.engine.spectrum())
+        """One frame per screen refresh; the stage moves at a third of that."""
+        if not self.isVisible() or self.isMinimized():
+            return
+        running = self.engine.is_running() and not self._starting
+        if running:
+            self.spectrum.tick(self.engine)
+        self._frame += 1
+        if self._pages.currentIndex() == 0:
+            every = max(1, round(9.0 / max(1, self._spec_timer.interval())))
+            if self._frame % every == 0:
+                self.stage.message = "" if running else self._stage_text()
+                self.stage.progress = self._progress and self._progress_now()
+                if running and not getattr(self.engine._backend, "stems", ()):
+                    self.stage.message = t("stage.no_stems")
+                self.stage.tick()
+
+    def _progress_now(self):
+        """(share done or None, what is being done, when it is over)."""
+        name, share, left = self._progress.state()
+        what = t("load." + (name or "load"))
+        when = (t("load.first") if left is None else
+                t("load.left", s=max(1, round(left))) if left > 0.5 else t("load.soon"))
+        return share, what, when
+
+    def _stage_text(self):
+        """What to say while nothing plays: an error or a notice, or how to begin."""
+        text = self.lbl_status.text()
+        return t("stage.stopped") if text in ("", t("st.stopped")) else text
+
+    def _show_page(self, i: int):
+        self._pages.setCurrentIndex(i)
+        self.lbl_page.setText(t("page.settings" if i else "page.stage"))
+        self.lbl_tip.setVisible(not i)
+        self.btn_page.setText(t("btn.back" if i else "page.settings"))
+
+    def _tick_foot(self):
+        s = self.engine.stats
+        if not self.engine.is_running():
+            self.lbl_foot.setText("")
+            return
+        cable = s.source_name.split("(")[0].strip()
+        self.lbl_foot.setText(t(
+            "foot.line", src=(t("stage.card") if s.extra.get("vcard") else cable)[:16],
+            inp=round(s.in_rate / 1000, 1), out=s.output_name.split()[0][:14],
+            outr=round(s.out_rate_actual / 1000, 1),
+            drops=s.underruns + s.overruns).replace(".", t("decimal")))
 
     def _tick(self):
+        if self._starting:
+            return
+        if getattr(self.engine._backend, "ended", "") and self.engine.is_running():
+            # The model's own program is gone: start again by itself, but not
+            # over and over when it keeps failing.
+            why, now = self.engine._backend.ended, time.monotonic()
+            again = now - getattr(self, "_revived", -1e9) > 120
+            self._stop()
+            if again:
+                self._revived = now
+                self._start()
+            else:
+                self._set_status(why)
+            return
         s = self.engine.stats
+        self._ticks = getattr(self, "_ticks", 0) + 1
+        ms = self.spectrum.refresh_ms()     # the screen can change its rate at any time
+        if ms != self._spec_timer.interval():
+            self._spec_timer.setInterval(ms)
+        if self._pans and self._ticks % 5 == 0 and self.engine.is_running():
+            self._apply_pans()
         self.meter_in.set_level(s.input_peak)
         self.meter_out.set_level(s.output_peak)
+        self._tick_foot()
         if self.engine.is_running():
             rate_ok = s.out_rate_actual == s.out_rate_req
             rate = f"{s.out_rate_actual} Hz" + ("" if rate_ok else " " + t("st.rate_req", req=s.out_rate_req))
@@ -1212,6 +1460,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 d = be.stats
                 txt += ("\n" + t("st.delim_line", dev=be._dev.upper(), ms=d['ms_per_hop'],
                                    gain=d['gain_mean'], match=d['match_db']))
+            card = s.extra.get("vcard")
+            if card:
+                exact = str(card.get("exact", "")).split(" ")[0]
+                exact = exact if exact in ("shared", "exclusive", "limited") else "settling"
+                txt += "\n" + t("st.vcard", ppm=card["trim_ppm"], exact=t("st.vcard." + exact),
+                                khz=card.get("rate", 0) / 1000.0,
+                                state=t("st.vcard.play" if card["playing"] else "st.vcard.idle"))
             hz = s.extra.get("dac_hz")
             if s.out_rate_req != self.cfg.out_rate:
                 rate_ok = False
@@ -1223,7 +1478,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if s.error:
                 txt += f"\n! {s.error}"
             color = ("#ffb35c" if self.btn_bypass.isChecked()
-                     else ("#7fe3c0" if rate_ok else "#ffd479"))
+                     else ("#cfe0a8" if rate_ok else "#ffd479"))
             self.lbl_status.setStyleSheet(self._status_style(color))
             self.lbl_status.setText(txt)
         elif s.error:
@@ -1247,7 +1502,7 @@ class MainWindow(QtWidgets.QMainWindow):
             box = QtWidgets.QPlainTextEdit(notes)   # plain text: nothing in it can act
             box.setReadOnly(True)
             box.setMinimumSize(520, 220)
-            box.setStyleSheet("QPlainTextEdit{background:#111725;border:1px solid #243049;"
+            box.setStyleSheet("QPlainTextEdit{background:#241810;border:1px solid #5a4127;"
                               "border-radius:8px;padding:8px;}")
             lay.addWidget(box)
         row = QtWidgets.QHBoxLayout()
@@ -1281,7 +1536,7 @@ class MainWindow(QtWidgets.QMainWindow):
         lay = QtWidgets.QVBoxLayout(dlg)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(12)
-        links = "".join(f"<br>• <a style='color:#7fe3c0' href='{page}'>{name}</a>"
+        links = "".join(f"<br>• <a style='color:#e9b96a' href='{page}'>{name}</a>"
                         for name, page, _id in found)
         for text in (t("mdl.text") + links, t("mdl.note")):
             lbl = QtWidgets.QLabel(text)
@@ -1326,9 +1581,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cfg.ai_quality = self.cbo_ai_quality.currentData() or "standard"
         self.cfg.ai_polish = self.chk_polish.isChecked()
         self.cfg.delimiter = self.chk_delim.isChecked()
+        self.cfg.stem_places = {n: round(d, 4) for n, d in self._pans.items()}
         self.cfg.stem_levels = {n: v / 2.0 for n, v in self._lv.items()
                                 if v or n in self._faders}
+        self.cfg.stem_heights = dict(self._heights)
+        self.cfg.stage_depth = self.cbo_depth.currentData() or "off"
+        self.cfg.stage_guess = self.chk_guess.isChecked()
         self.cfg.orchestra_split = self.chk_split.isChecked()
+        self.cfg.vcard_rate = self.cbo_vcard.currentData() or 0
         self.cfg.orchestra_forward = self.chk_forward.isChecked()
         self.cfg.ai_mode_key = self.cbo_ai_mode.currentData() or "top15"
         self.cfg.ai_gain = self.spin_ai_gain.value()
@@ -1379,7 +1639,7 @@ class MainWindow(QtWidgets.QMainWindow):
                               QtWidgets.QSystemTrayIcon.Information, 2000)
 
     def _quit(self):
-        self._allow_close = True
+        self._allow_close = self._cancel = True
         self._save_cfg()
         self.engine.stop()
         QtWidgets.QApplication.instance().quit()

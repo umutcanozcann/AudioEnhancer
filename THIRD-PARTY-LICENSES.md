@@ -100,7 +100,17 @@ These files keep their MIT license inside this AGPL-3.0 project.
 - **Permissive packages** (MIT / BSD / Apache / ISC): attribution retained above; full license texts are available
   in each upstream repository.
 
+## Data behind `dsp/depth_trees.npz` (CC BY 4.0, recordings not included)
+
+Regression trees learnt from measurements on these recordings, which were changed (placed in rooms, mixed, separated):
+
+- BabySlakh / Slakh2100, E. Manilow et al., https://zenodo.org/records/4603870
+- ChoraleBricks, https://zenodo.org/records/20849469
+- Anechoic Pop-Rock Recordings, University of Surrey, https://zenodo.org/records/24696828
+- Open Database of Spatial Room Impulse Responses at Detmold University of Music, S. V. Amengual Gari et al., https://zenodo.org/records/4116247
+- Arvedi Auditorium room impulse responses, https://zenodo.org/records/20098848
+
 ---
 
-*Audit date: 2026-12-24. v2.0.1 adds no new package or model. Versions reflect the environment used to build/verify it; licenses are stable across
+*Audit date: 2026-12-26. v3.1.0 adds no new package or model. Versions reflect the environment used to build/verify it; licenses are stable across
 minor versions unless noted upstream.*

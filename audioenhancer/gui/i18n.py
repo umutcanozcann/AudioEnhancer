@@ -25,13 +25,11 @@ _S = {
     "lang.label":       {"tr": "Dil", "en": "Language"},
 
     # ---- buttons ----
-    "btn.start":        {"tr": "▶  Başlat", "en": "▶  Start"},
-    "btn.stop":         {"tr": "■  Durdur", "en": "■  Stop"},
-    "btn.refresh":      {"tr": "⟳  Yenile", "en": "⟳  Refresh"},
-    "btn.bypass.off":   {"tr": "BYPASS — orijinali dinle  (B)",
-                         "en": "BYPASS — hear the original  (B)"},
-    "btn.bypass.on":    {"tr": "BYPASS AÇIK — orijinal  (B)",
-                         "en": "BYPASS ON — original  (B)"},
+    "btn.start": {"tr": "Başlat", "en": "Start"},
+    "btn.stop": {"tr": "Durdur", "en": "Stop"},
+    "btn.refresh": {"tr": "Yenile", "en": "Refresh"},
+    "btn.bypass.off": {"tr": "Orijinali dinle", "en": "Hear the original"},
+    "btn.bypass.on": {"tr": "Orijinal çalıyor", "en": "Playing the original"},
     "tip.bypass":       {"tr": "İşlemeyi anında devre dışı bırakır. Kuru sinyal aynı gecikmeyle "
                          "hizalı tutulduğu için A/B zamanda kaymaz; spektrumdaki mavi alan "
                          "da anında kaybolur.",
@@ -40,13 +38,39 @@ _S = {
                          "disappears immediately."},
 
     # ---- card titles ----
-    "card.routing":     {"tr": "YÖNLENDİRME", "en": "ROUTING"},
-    "card.processing":  {"tr": "İŞLEME", "en": "PROCESSING"},
-    "card.levels":      {"tr": "SEVİYELER", "en": "LEVELS"},
+    "card.routing": {"tr": "Ses yolu", "en": "Signal path"},
+    "card.processing": {"tr": "İşleme", "en": "Processing"},
+    "card.levels": {"tr": "Seviye", "en": "Level"},
     "card.spectrum":    {"tr": "TAYF", "en": "SPECTRUM"},
-    "card.ai":          {"tr": "AI / GELİŞMİŞ", "en": "AI / ADVANCED"},
+    "card.ai": {"tr": "Yapay zekâ", "en": "AI"},
 
     # ---- field labels ----
+    "st.vcard":         {"tr": "Sanal kart: {khz:g} kHz · {state} · {exact} · saat DAC'a kilitli ({ppm:+.0f} ppm)",
+                         "en": "Virtual card: {khz:g} kHz · {state} · {exact} · clock locked to the DAC ({ppm:+.0f} ppm)"},
+    "f.vcard_rate":     {"tr": "Sanal kart hızı (paylaşımlı kip)", "en": "Virtual card rate (shared mode)"},
+    "vr.auto":          {"tr": "Otomatik  ·  çalan uygulamaya göre", "en": "Automatic  ·  by the app that plays"},
+    "vr.44":            {"tr": "44,1 kHz  ·  CD, Spotify", "en": "44.1 kHz  ·  CD, Spotify"},
+    "vr.48":            {"tr": "48 kHz  ·  video, tarayıcı", "en": "48 kHz  ·  video, browser"},
+    "vr.88":            {"tr": "88,2 kHz", "en": "88.2 kHz"},
+    "vr.96":            {"tr": "96 kHz", "en": "96 kHz"},
+    "tip.vcard_rate":   {"tr": "Kart, Windows ya da oynatıcı hangi hızda gönderirse onu değiştirmeden alır. "
+                               "Exclusive kipte hızı oynatıcı seçer. Paylaşımlı kipte Windows bütün "
+                               "uygulamaları tek hızda karıştırır ve farklı olanı dönüştürür; bit-perfect "
+                               "için bu hız müziğin hızı olmalı. Otomatik: müzik oynatıcılar (Spotify vb.) "
+                               "için 44,1 kHz, diğerleri için 48 kHz.",
+                         "en": "The card takes whatever rate Windows or the player sends, unchanged. In "
+                               "exclusive mode the player picks it. In shared mode Windows mixes all apps "
+                               "at one rate and converts what differs; for bit-perfect playback that rate "
+                               "must be the rate of the music. Automatic: 44.1 kHz for music players "
+                               "(Spotify etc.), 48 kHz for everything else."},
+    "st.vcard.shared":  {"tr": "bit-perfect (paylaşımlı kip)", "en": "bit-perfect (shared mode)"},
+    "st.vcard.exclusive": {"tr": "bit-perfect (exclusive kip)", "en": "bit-perfect (exclusive mode)"},
+    "st.vcard.settling": {"tr": "seviye ayarlanıyor", "en": "setting levels"},
+    "st.vcard.limited": {"tr": "−0,2 dBFS'e kadar bit-perfect (pycaw yok)",
+                         "en": "bit-perfect up to −0.2 dBFS (pycaw missing)"},
+    "st.vcard.play":    {"tr": "ses geliyor", "en": "receiving audio"},
+    "st.vcard.idle":    {"tr": "çalan yok", "en": "nothing playing"},
+    "src.virtual":      {"tr": "yerleşik, VB-CABLE gerekmez", "en": "built in, no VB-CABLE needed"},
     "f.source":         {"tr": "Kaynak (capture)", "en": "Source (capture)"},
     "f.output":         {"tr": "Çıkış (DAC)", "en": "Output (DAC)"},
     "f.buffer":         {"tr": "Tampon", "en": "Buffer"},
@@ -65,7 +89,7 @@ _S = {
                          "en": "WASAPI exclusive  ·  bit-perfect, no mixer resampling"},
     "chk.polish":       {"tr": "AI üzerine DSP cilası  ·  hava + sıcaklık + genişlik",
                          "en": "DSP polish over AI  ·  air + warmth + width"},
-    "card.stems":       {"tr": "ENSTRÜMANLAR", "en": "INSTRUMENTS"},
+    "card.stems": {"tr": "Enstrümanlar", "en": "Instruments"},
     "stem.vocals":      {"tr": "Vokal", "en": "Vocals"},
     "stem.drums":       {"tr": "Davul", "en": "Drums"},
     "stem.bass":        {"tr": "Bas", "en": "Bass"},
@@ -83,6 +107,80 @@ _S = {
                          "en": "Orchestra only: the \"Other\" part is split into instruments such as "
                                "guitar, piano and strings, shown live in the mixer. With the faders "
                                "centred the sound does not change. Uses a little more GPU."},
+    "page.stage":       {"tr": "Sahne", "en": "Stage"},
+    "page.settings":    {"tr": "Ayarlar", "en": "Settings"},
+    "btn.back":         {"tr": "Sahneye dön", "en": "Back to the stage"},
+    "f.language":       {"tr": "Dil", "en": "Language"},
+    "card.status":      {"tr": "Durum", "en": "Status"},
+    "decimal":          {"tr": ",", "en": "."},
+    "btn.cancel":       {"tr": "Vazgeç", "en": "Cancel"},
+    "st.loading":       {"tr": "Modeller yükleniyor...", "en": "Loading the models..."},
+    "st.filling":       {"tr": "Tampon doluyor...", "en": "Filling the buffer..."},
+    "load.probe":       {"tr": "DAC'ın gerçek hızı ölçülüyor", "en": "Measuring the real rate of the DAC"},
+    "load.load":        {"tr": "Yapay zekâ hazırlanıyor", "en": "Preparing the AI"},
+    "load.flashsr":     {"tr": "Onarım modeli yükleniyor", "en": "Loading the restoration model"},
+    "load.apollo":      {"tr": "Orta ses modeli yükleniyor", "en": "Loading the midrange model"},
+    "load.demucs":      {"tr": "Ayırma modeli yükleniyor", "en": "Loading the separation model"},
+    "load.mixer":       {"tr": "Enstrüman bulucu yükleniyor", "en": "Loading the instrument finder"},
+    "load.warm":        {"tr": "Ekran kartı ısınıyor", "en": "Warming up the graphics card"},
+    "load.delimiter":   {"tr": "Dinamik modeli yükleniyor", "en": "Loading the dynamics model"},
+    "load.fill":        {"tr": "İlk müzik işleniyor", "en": "Processing the first music"},
+    "load.left":        {"tr": "yaklaşık {s} sn kaldı", "en": "about {s} s left"},
+    "load.soon":        {"tr": "bitmek üzere", "en": "almost there"},
+    "load.first":       {"tr": "süre bu ilk açılışta ölçülüyor", "en": "this first start is being timed"},
+    "stage.card":       {"tr": "Sanal kart", "en": "Virtual card"},
+    "stage.left":       {"tr": "Sol", "en": "Left"},
+    "stage.right":      {"tr": "Sağ", "en": "Right"},
+    "stage.muted":      {"tr": "susturuldu", "en": "muted"},
+    "stage.sides":      {"tr": "Sol %{left}   Sağ %{right}", "en": "Left {left}%   Right {right}%"},
+    "stage.rec.0":      {"tr": "Kayıtta arkada (tahmin)", "en": "Back in the recording (guess)"},
+    "stage.rec.2":      {"tr": "Kayıtta önde (tahmin)", "en": "Front in the recording (guess)"},
+    "stage.solo":       {"tr": "Yalnız bunu dinle", "en": "Solo"},
+    "stage.mute":       {"tr": "Sustur", "en": "Mute"},
+    "stage.height":     {"tr": "Yükseklik", "en": "Height"},
+    "stage.h.high":     {"tr": "Yukarıda", "en": "Above"},
+    "stage.h.bit_high": {"tr": "Biraz yukarıda", "en": "A little above"},
+    "stage.h.ear":      {"tr": "Kulak hizasında (ses değişmez)", "en": "At ear level (sound unchanged)"},
+    "stage.h.bit_low":  {"tr": "Biraz aşağıda", "en": "A little below"},
+    "stage.h.low":      {"tr": "Aşağıda", "en": "Below"},
+    "f.depth":          {"tr": "Sahne derinliği", "en": "Stage depth"},
+    "depth.off":        {"tr": "Kapalı", "en": "Off"},
+    "depth.light":      {"tr": "Hafif", "en": "Light"},
+    "depth.strong":     {"tr": "Belirgin", "en": "Strong"},
+    "tip.depth":        {"tr": "Geriye itilen enstrüman yalnız kısılmaz, uzaktaymış gibi duyulur: "
+                               "tizi yumuşar, salonun yankısı artar. 0 dB çizgisinde ve önünde ses "
+                               "değişmez.",
+                         "en": "An instrument that is moved back does not only get quieter, it sounds "
+                               "further away: softer treble, more of the hall. On the 0 dB line and in "
+                               "front of it nothing changes."},
+    "stage.stand.0":    {"tr": "ARKADA", "en": "BACK"},
+    "stage.stand.2":    {"tr": "ÖNDE", "en": "FRONT"},
+    "chk.guess":        {"tr": "Kayıttaki önde / arkada tahmini", "en": "Guess front / back in the recording"},
+    "tip.guess":        {"tr": "Enstrümanın kayıtta önde mi arkada mı durduğunu yankısından tahmin eder ve "
+                               "üstüne ÖNDE ya da ARKADA yazar; öndekini dinleyiciye yakın, arkadakini uzak çizer. Ses ve dB değişmez. Belirgin olmayanda, "
+                               "vokalde ve basta işaret çıkmaz. Denemelerde önde-arkada dediklerinin "
+                               "yaklaşık sekizde biri yanlıştı.",
+                         "en": "Guesses from its reverb whether an instrument stands at the front or the "
+                               "back of the recording, and writes FRONT or BACK on it; front is drawn nearer to you, back further away. The sound does "
+                               "not change. No mark where it is unclear, and none for vocals and bass. In "
+                               "trials about one in eight front/back calls was wrong."},
+    "stage.back":       {"tr": "Eski yerine al", "en": "Put back"},
+    "stage.back_all":   {"tr": "Hepsini eski yerine al", "en": "Put all back"},
+    "stage.empty":      {"tr": "Müziği başlat; duyulan her enstrüman sahneye çıkar.",
+                         "en": "Play some music; every instrument heard comes on stage."},
+    "stage.stopped":    {"tr": "Başlamak için Başlat'a bas.", "en": "Press Start to begin."},
+    "stage.no_stems":   {"tr": "Sahne yalnız Orkestra motoruyla kurulur. Ayarlar'dan "
+                               "\"AI Orchestra\" motorunu seç.",
+                         "en": "The stage needs the Orchestra engine. Choose "
+                               "\"AI Orchestra\" in Settings."},
+    "stage.tip":        {"tr": "Yaklaştır: sesi açılır. Sağa sola it: o hoparlöre kayar. "
+                               "Tıkla: sustur. Çift tıkla: eski yeri. Sağ tık: fazlası.",
+                         "en": "Closer: louder. Aside: towards that speaker. Click: mute. "
+                               "Double click: put back. Right click: more."},
+    "foot.line":        {"tr": "{src} {inp:g} kHz\n{out} {outr:g} kHz\nkesinti {drops}",
+                         "en": "{src} {inp:g} kHz\n{out} {outr:g} kHz\ndropouts {drops}"},
+    "spec.at":          {"tr": "{hz}   çıkış {out:.1f} dB   orijinal {org:.1f} dB",
+                         "en": "{hz}   output {out:.1f} dB   original {org:.1f} dB"},
     "mix.title":        {"tr": "Canlı mikser", "en": "Live mixer"},
     "mix.notice": {
         "tr": "Canlı mikser, müzikteki enstrümanları bulmak için <b>MVSep Mega 53</b> modelini "
@@ -103,12 +201,12 @@ _S = {
                          "en": "Downloading and verifying the live mixer model..."},
     "mix.failed":       {"tr": "Canlı mikser modeli indirilemedi: {err}",
                          "en": "Live mixer model download failed: {err}"},
-    "mix.hint":         {"tr": "Müzikte duyulan her enstrüman burada belirir; çalmadığında soluklaşır. "
+    "mix.hint":         {"tr": "Müzikte duyulan her enstrüman burada belirir; çalmadığında soluklaşır, 60 sn duyulmazsa kalkar. "
                                "Kaydırıcı anında duyulur. S: yalnız bunu dinle · M: sustur. "
                                "Ana penceredeki \"Diğer\" kaydırıcısı vokal, davul ve bas dışındaki "
                                "hepsini birlikte açar ya da kısar.",
-                         "en": "Every instrument heard in the music appears here and dims while it is "
-                               "not playing. Faders are heard at once. S: solo · M: mute. The \"Other\" "
+                         "en": "Every instrument heard in the music appears here, dims while it is "
+                               "not playing and leaves after 60 s without a sound. Faders are heard at once. S: solo · M: mute. The \"Other\" "
                                "fader of the main window moves everything except vocals, drums and "
                                "bass together."},
     "mix.solo":         {"tr": "Solo: yalnız işaretli enstrümanlar duyulur",

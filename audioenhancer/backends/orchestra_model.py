@@ -37,6 +37,8 @@ import sys
 import numpy as np
 
 from . import mega_split
+from .. import progress
+from .dehiss import Dehiss
 from .flashsr_model import MODEL_RATE, FlashSRStreamer, _no_random_init
 from .flashsr_model import is_installed as flashsr_installed
 from .pacing import LeafPacer
@@ -127,7 +129,7 @@ class OrchestraStreamer:
 
     def __init__(self, model_dir: str | None = None, device: str = "cuda",
                  num_steps: int = 8, pace: float = 0.0, forward: bool = False,
-                 split: bool = False, slots: int = 10):
+                 split: bool = False, slots: int = 10, dehiss: bool = True):
         self.model_dir = model_dir or default_model_dir()
         if not is_installed(self.model_dir):
             raise FileNotFoundError(f"Orchestra not installed under {self.model_dir}")
@@ -141,24 +143,31 @@ class OrchestraStreamer:
         self.lookahead_ms = 1000.0 * (WINDOW + self._pad) / MODEL_RATE
         self.pace = float(max(0.0, min(0.95, pace)))
         self._null = open(os.devnull, "w")
+        progress.step("flashsr")
         self._flash = FlashSRStreamer(device=device, window=WINDOW,
                                       num_steps=num_steps, warmup=False)
         if forward:
             from .apollo_model import ApolloStreamer
+            progress.step("apollo")
             self._front = ApolloStreamer(device=device, profile="best",
                                          variant="original")
         # Autotuning cost ~30 s at load here and gained nothing in speed.
         torch.backends.cudnn.benchmark = False
         self.num_steps = self._flash.num_steps
+        self.hurry = 0              # see infer_stems
+        self.hurried = 0            # windows that were done in a hurry
         net = self._flash.model
         with self._quiet():
             net.sr_vocoder = _fast_vocoder(torch, net.sr_vocoder)
         for name in ("encode_to_z", "z_to_mel"):
             setattr(net.vae, name, self._autocast(getattr(net.vae, name)))
+        progress.step("demucs")
         self._split = self._load_demucs()
+        self._clean = Dehiss(torch, self.device) if dehiss else None
         self._mega = None
         self.slots = 0
         if split:
+            progress.step("mixer")
             with self._quiet():
                 self._mega = mega_split.MegaSplitter(device=device, slots=slots)
             self.slots = self._mega.slots
@@ -171,6 +180,7 @@ class OrchestraStreamer:
         noise = np.random.default_rng(0).normal(
             0, 0.05, (self._need, 2)).astype(np.float32)
         self.reset()
+        progress.step("warm")
         self._window(noise)
         if self.pace > 0.0:
             nets = [net, net.vae.autoencoder, *self._split]
@@ -245,6 +255,21 @@ class OrchestraStreamer:
         return CONTEXT + WINDOW + self._pad
 
     def _window(self, x: np.ndarray) -> np.ndarray:
+        y = self._window_raw(x)
+        if self._clean is None:
+            return y
+        # Hiss of the model in the gaps: judged on the mix, taken from every
+        # part alike, so the parts still sum to the mix.
+        torch = self._torch
+        with torch.inference_mode():
+            src = torch.from_numpy(np.ascontiguousarray(
+                x[CONTEXT:CONTEXT + WINDOW].T, dtype=np.float32)).to(self.device)
+            t = torch.from_numpy(np.ascontiguousarray(y.T)).to(self.device)
+            mix = t.reshape(-1, 2, t.shape[-1]).sum(0)
+            z = self._clean.apply(t, self._clean.gain(src, mix)).T.cpu().numpy()
+        return np.ascontiguousarray(z) if np.isfinite(z).all() else y
+
+    def _window_raw(self, x: np.ndarray) -> np.ndarray:
         """[_need, 2] of input -> the restored [WINDOW, channels] after CONTEXT."""
         if self._front is None:
             return self._restore(x)
@@ -274,9 +299,16 @@ class OrchestraStreamer:
                 p = parts[name]
                 ms += [0.5 * (p[:, 0] + p[:, 1]), 0.5 * (p[:, 0] - p[:, 1])]
             src = np.stack(ms).astype(np.float32)
-            t = torch.from_numpy(src).to(self.device)
-            out = self._flash.model(t, num_steps=self.num_steps, lowpass_input=False)
-            out = out[:, :WINDOW].float().cpu().numpy()
+            # Channels without sound (the side of a mono part, a part that rests)
+            # would come back untouched anyway: they do not cost GPU time.
+            busy = np.flatnonzero(np.sqrt(np.mean(src ** 2, axis=1)) >= SILENCE)
+            out = src.copy()
+            if self.hurry >= 2:         # only the three strongest
+                busy = np.sort(busy[np.argsort(-np.mean(src[busy] ** 2, axis=1))[:3]])
+            if len(busy):
+                t = torch.from_numpy(src[busy]).to(self.device)
+                y = self._flash.model(t, num_steps=max(1, self.num_steps >> self.hurry), lowpass_input=False)
+                out[busy] = y[:, :WINDOW].float().cpu().numpy()
         # The model is generative and its level drifts: match every channel to
         # its source, smoothed over windows. Near-silent parts pass untouched.
         r_src = np.sqrt(np.mean(src ** 2, axis=1))
@@ -309,16 +341,25 @@ class OrchestraStreamer:
         y = self.infer_stems(x)
         return y.reshape(len(y), -1, 2).sum(axis=1)
 
-    def infer_stems(self, x: np.ndarray) -> np.ndarray:
+    def infer_stems(self, x: np.ndarray, backlog: float = 0.0) -> np.ndarray:
         """Like ``infer``, but [m, channels]: two per source, then two per slot.
-        ``events`` then says where in the result the slots changed instrument."""
+        ``events`` then says where in the result the slots changed instrument.
+
+        ``backlog`` is the seconds of input waiting. When other programs take the
+        graphics card (a video, a game) a window can take longer than it lasts.
+        A late window gets no pauses and fewer steps, a very late one also leaves
+        its weakest channels as they were recorded: hardly audible for a moment,
+        and far better than a gap. In time again means full quality again."""
         self.events = []
         if x.size:
             self._in = np.concatenate((self._in, np.asarray(x, dtype=np.float32)))
         emitted = []
         while self._in.shape[0] >= self._need:
             seg = self._in[:self._need]
-            if self._pacer is not None:
+            late = backlog + (self._in.shape[0] - self._need) / MODEL_RATE
+            self.hurry = 2 if late > 1.6 else 1 if late > 0.5 else 0
+            self.hurried += self.hurry > 0
+            if self._pacer is not None and not self.hurry:
                 y = self._pacer.run(lambda: self._window(seg),
                                     self.pace * HOP / MODEL_RATE)
             else:
@@ -347,6 +388,8 @@ class OrchestraStreamer:
             self._mega.reset()
         self._gain = [None] * (2 * len(RESTORED))
         self._first = True
+        if self._clean is not None:
+            self._clean.floors = []
 
     def close(self):
         self._split = []

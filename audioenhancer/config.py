@@ -39,11 +39,18 @@ class Config:
     ai_polish: bool = True        # gentle air/warmth/width on top of the AI
     orchestra_forward: bool = False   # Orchestra: Apollo on the mids, instruments lifted
     stem_levels: dict = field(default_factory=dict)   # Orchestra: {instrument: dB}
+    stem_places: dict = field(default_factory=dict)     # Orchestra: {instrument: place, -1 left .. +1 right}
+    stem_heights: dict = field(default_factory=dict)    # Orchestra: {instrument: -1 below .. +1 above}
+    stage_depth: str = "light"        # Orchestra: off | light | strong, see dsp/space.py
+    stage_guess: bool = False         # Orchestra: mark who stands front or back in the recording
+    dehiss: bool = True               # Orchestra: no model hiss between the notes
     orchestra_split: bool = True      # Orchestra: live mixer, if its model is there
     delimiter: bool = False       # De-limiter pre-stage (restore squashed dynamics)
+    vcard_rate: int = 0           # virtual sound card, shared mode: 0 = by the app that plays, or a rate
     check_updates: bool = True    # look for a newer release at start-up
     skip_version: str = ""        # release the user chose not to be told about
     skip_models: dict = field(default_factory=dict)   # model changes dismissed: {name: id}
+    load_times: dict = field(default_factory=dict)    # {settings: {step: seconds}} of the last start
     autostart: bool = False      # start processing as soon as the app opens
     start_minimized: bool = False
     language: str = "en"         # "tr" | "en" — UI language (default EN)

@@ -1,149 +1,221 @@
-"""Live spectrum comparison: what the backend actually adds.
+"""The live spectrum strip: one point per pixel, one frame per screen refresh.
 
-Draws two curves on a log-frequency axis - the original (dry) and what is being
-played (wet), both of the same moment - and shades the region where the output has more
-energy than the input. That shaded area *is* the restoration: with FlashSR you
-see it appear above the codec cutoff; with Apollo you see it spread across the
-band instead; with the DSP chain you see the exciter's top-octave lift.
+Two curves on a logarithmic frequency axis, both of the very moment that is
+being heard: the original (thin) and what is played (bright). Where the output
+has more than the input, the area between them is filled: that is what the
+restoration adds. The analysis is in ``dsp.analyzer``.
 
-The engine hands over ~72 log-spaced band levels of the audio at the DAC, so the
-picture follows the music even while a model is busy for seconds.
+Every pixel is computed here instead of by QPainter: a column needs only the
+heights of the two curves in it, and numpy does the whole strip in a fraction
+of the time Qt needs for two anti-aliased paths of a thousand points.
+
+The picture is lifted by 3 dB per octave around 1 kHz, as music falls by about
+that much; the numbers under the mouse are the true levels.
 """
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from ..dsp.analyzer import F_MAX, F_MIN, FLOOR, Analyzer
+from . import theme
 from .i18n import t
 
-FMIN, FMAX = 30.0, 24000.0
-DB_MIN, DB_MAX = -95.0, 0.0
-PEAK_AT = -4.0      # auto-scale: the loudest recent band sits here
-FPS = 60
-RISE, FALL = 0.75, 0.22         # share of the way moved per frame
-REF_FALL = 3.0 / FPS            # dB per frame: the scale follows slowly, so
-                                # quiet and loud moments still look different
-GRID_HZ = [100, 1000, 10000]
+RISE_S, FALL_S = 0.010, 0.140       # how fast the curves follow
+RANGE_DB = 72.0
+HEAD_DB = 5.0                       # room above the loudest recent point
+TILT = 3.0
+MARKS = ((20, "20"), (50, "50"), (100, "100"), (200, "200"), (500, "500"), (1000, "1k"),
+         (2000, "2k"), (5000, "5k"), (10000, "10k"), (20000, "20k"))
+
+
+def _rgb(colour):
+    c = QtGui.QColor(colour)
+    return np.array((c.blue(), c.green(), c.red()), dtype=np.float32)
+
+
+_FILL, _ORIGINAL, _OUTPUT = _rgb("#ffd68c"), _rgb("#b9a07c"), _rgb("#f2b860")
 
 
 class SpectrumView(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(140)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
-                           QtWidgets.QSizePolicy.Expanding)
-        self._dry = None
-        self._wet = None
-        self._nb = 0
-        self._ref = None
+        self.setMinimumSize(240, 96)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.setFixedHeight(118)
+        self.setAttribute(QtCore.Qt.WA_OpaquePaintEvent)
+        self.setMouseTracking(True)
+        self._an = None
+        self._cur = None            # smoothed dB [2, points]: output, original
+        self._ref = -20.0
+        self._t = None
+        self._mouse = None
+        self._back = self._base = None
+        self.frames = 0
 
-    def set_data(self, dry, wet):
-        """dry/wet: dB arrays over log-spaced bands (same length), or None."""
-        def smooth(prev, new):
-            if new is None:
-                return prev
-            new = np.asarray(new, dtype=np.float32)
-            if prev is None or prev.shape != new.shape:
-                return new
-            return prev + (new - prev) * np.where(new > prev, RISE, FALL)
-        self._dry = smooth(self._dry, dry)
-        self._wet = smooth(self._wet, wet)
-        peak = max((float(np.max(v)) for v in (self._dry, self._wet)
-                    if v is not None), default=None)
-        if peak is not None:
-            self._ref = (peak if self._ref is None
-                         else max(peak, self._ref - REF_FALL, -60.0))
-        if self._wet is not None:
-            self._nb = len(self._wet)
-        elif self._dry is not None:
-            self._nb = len(self._dry)
-        self.update()
+    def _cols(self) -> int:
+        return max(20, round(self.width() * self.devicePixelRatioF()))
+
+    def refresh_ms(self) -> int:
+        """Timer interval for one frame per refresh of the screen."""
+        s = self.window().windowHandle()
+        s = s.screen() if s is not None else QtWidgets.QApplication.primaryScreen()
+        return max(2, int(1000.0 / max(30.0, s.refreshRate() if s else 60.0)))
 
     # ------------------------------------------------------------------ #
-    @staticmethod
-    def _band_freqs(n):
-        # geometric centres of the engine's bands (edges = geomspace(n+1))
-        e = np.geomspace(FMIN, FMAX, n + 1)
-        return np.sqrt(e[:-1] * e[1:])
+    def tick(self, engine):
+        """Fetch what is heard now, analyse, repaint."""
+        rate = engine.stats.out_rate_actual
+        if not rate or self.width() < 20:
+            return
+        if self._an is None or self._an.rate != rate or self._an.points != self._cols():
+            self._an = Analyzer(rate, self._cols())
+            self._cur = None
+        got = engine.heard(self._an.sizes[0])
+        if got is None:
+            return
+        self.feed(*got)
 
-    def _offset(self):
-        """Shift both curves so the recent peak sits at PEAK_AT. The SAME offset goes
-        to dry and wet, so the gap between them - the thing being looked at -
-        is preserved exactly. Without this the loudest (bass) bands ran off the
-        top of the range and looked like they were missing."""
-        return 0.0 if self._ref is None else PEAK_AT - self._ref
+    def feed(self, x, ahead):
+        """x: [2, samples] of output and original."""
+        new = self._an.update(x, ahead)
+        now = time.perf_counter()
+        dt = 0.0 if self._t is None else min(0.2, now - self._t)
+        self._t = now
+        if self._cur is None:
+            self._cur = new.copy()
+        else:
+            up, down = 1 - np.exp(-dt / RISE_S), 1 - np.exp(-dt / FALL_S)
+            d = new - self._cur
+            self._cur += d * np.where(d > 0, up, down).astype(np.float32)
+        peak = float((self._cur + self._lift()).max())
+        self._ref = max(peak, self._ref - 4.0 * dt, -70.0)      # scale: 4 dB/s down
+        self.update()
 
-    def _pts(self, vals, r, offset=0.0):
-        n = len(vals)
-        freqs = self._band_freqs(n)
-        lx0, lx1 = np.log10(FMIN), np.log10(FMAX)
-        xs = r.left() + (np.log10(freqs) - lx0) / (lx1 - lx0) * r.width()
-        v = np.clip(np.asarray(vals, dtype=np.float64) + offset, DB_MIN, DB_MAX)
-        ys = r.bottom() - (v - DB_MIN) / (DB_MAX - DB_MIN) * r.height()
-        return xs, ys
+    def clear(self):
+        self._cur = self._t = None
+        self.update()
+
+    def _lift(self):
+        if getattr(self, "_lift_for", None) is not self._an:
+            self._lift_for = self._an
+            self._lift_db = (TILT * np.log2(self._an.freqs / 1000.0)).astype(np.float32)
+        return self._lift_db
+
+    # ------------------------------------------------------------------ #
+    def _x(self, hz):
+        return np.log(hz / F_MIN) / np.log(F_MAX / F_MIN) * (self.width() - 1)
+
+    def _background(self):
+        r = self.devicePixelRatioF()
+        key = (self.width(), self.height(), r)
+        if self._back is None or self._back[0] != key:
+            pm = QtGui.QPixmap(int(self.width() * r), int(self.height() * r))
+            pm.setDevicePixelRatio(r)
+            pm.fill(QtGui.QColor(theme.BG))
+            p = QtGui.QPainter(pm)
+            f = p.font()
+            f.setPixelSize(11)
+            p.setFont(f)
+            h = self.height() - 16
+            for hz, lab in MARKS:
+                x = int(self._x(hz))
+                p.setPen(QtGui.QColor(theme.LINE))
+                p.setOpacity(0.55)
+                p.drawLine(x, 0, x, h)
+                p.setOpacity(1.0)
+                p.setPen(QtGui.QColor(theme.MUT))
+                w = p.fontMetrics().horizontalAdvance(lab)
+                p.drawText(min(max(0, x - w // 2), self.width() - w), self.height() - 3, lab)
+            p.setPen(QtGui.QColor(theme.LINE))
+            p.drawLine(0, h, self.width(), h)
+            p.end()
+            self._back = (key, pm)
+        return self._back[1]
+
+    def _strip(self):
+        """The two curves over the background, as an image. The areas are plain
+        colours looked up by class; only the few pixels a line touches are
+        blended."""
+        ratio = self.devicePixelRatioF()
+        rows, cols = round((self.height() - 16) * ratio), self._an.points
+        if self._base is None or self._base[0] != (rows, cols, ratio):
+            grid = np.unique(np.clip([int(self._x(hz) * ratio) for hz, _l in MARKS],
+                                     0, cols - 1))
+            ground, mark = _rgb(theme.BG), _rgb(theme.LINE)
+            mark = ground + (mark - ground) * 0.55
+            lut = np.zeros((2, 3), dtype=np.uint32)
+            for g, back in enumerate((ground, mark)):
+                for k, a in enumerate((0.0, 0.17, 0.42)):   # empty, output, added
+                    b, gr, r = (back + (_FILL - back) * a).astype(int).tolist()
+                    lut[g, k] = 0xFF000000 | r << 16 | gr << 8 | b
+            self._base = ((rows, cols, ratio), grid, lut,
+                          np.arange(rows, dtype=np.int16)[:, None],
+                          np.empty((rows, cols), dtype=np.uint32))
+        _key, grid, lut, row, img = self._base
+        y = (self._ref + HEAD_DB - self._cur - self._lift()) / RANGE_DB * rows
+        out, org = np.clip(y, 1.0, rows - 1.0)
+        a, b = np.rint(out).astype(np.int16), np.rint(org).astype(np.int16)
+        kind = (row >= a).view(np.uint8) + ((row >= a) & (row < b)).view(np.uint8)
+        np.take(lut[0], kind, out=img, mode="clip")
+        img[:, grid] = lut[1][kind[:, grid]]
+        px = img.view(np.uint8).reshape(rows, cols, 4)
+        for y, width, alpha, colour in ((org, 1.0 * ratio, 0.6, _ORIGINAL),
+                                        (out, 1.5 * ratio, 1.0, _OUTPUT)):
+            # A line covers, in every column, the rise of the curve within it.
+            mid = 0.5 * (y[1:] + y[:-1])
+            l, r = np.concatenate((y[:1], mid)), np.concatenate((mid, y[-1:]))
+            top = np.minimum(np.minimum(l, r), y) - width / 2
+            end = np.maximum(np.maximum(l, r), y) + width / 2
+            first = np.floor(top).astype(np.int64)
+            n = np.ceil(end).astype(np.int64) - first
+            x = np.repeat(np.arange(cols), n)
+            start = np.concatenate(([0], np.cumsum(n)[:-1]))
+            yy = np.arange(len(x)) - np.repeat(start - first, n)
+            k = np.minimum(yy + 1, end[x]) - np.maximum(yy, top[x])
+            ok = (yy >= 0) & (yy < rows)
+            x, yy, k = x[ok], yy[ok], (np.clip(k[ok], 0, 1) * alpha)[:, None]
+            old = px[yy, x, :3].astype(np.float32)
+            px[yy, x, :3] = old + (colour - old) * k
+        pic = QtGui.QImage(img.data, cols, rows, cols * 4, QtGui.QImage.Format_RGB32)
+        pic.setDevicePixelRatio(ratio)
+        return pic
 
     def paintEvent(self, ev):  # noqa: N802
+        self.frames += 1
         p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.Antialiasing)
-        r = self.rect().adjusted(1, 1, -2, -2)
-        p.fillRect(r, QtGui.QColor(12, 18, 32))
-
-        # grid
-        lx0, lx1 = np.log10(FMIN), np.log10(FMAX)
-        p.setPen(QtGui.QPen(QtGui.QColor(36, 48, 73), 1))
-        for hz in GRID_HZ:
-            x = r.left() + (np.log10(hz) - lx0) / (lx1 - lx0) * r.width()
-            p.drawLine(int(x), r.top(), int(x), r.bottom())
-        for frac in (0.25, 0.5, 0.75):
-            y = r.top() + frac * r.height()
-            p.drawLine(r.left(), int(y), r.right(), int(y))
-        p.setPen(QtGui.QColor(139, 148, 167))
-        f = p.font(); f.setPointSize(7); p.setFont(f)
-        for hz, lab in ((100, "100"), (1000, "1k"), (10000, "10k")):
-            x = r.left() + (np.log10(hz) - lx0) / (lx1 - lx0) * r.width()
-            p.drawText(int(x) + 2, r.bottom() - 2, lab)
-
-        if self._dry is None and self._wet is None:
-            p.setPen(QtGui.QColor(139, 148, 167))
-            p.drawText(r, QtCore.Qt.AlignCenter, t("spec.empty"))
-            p.end(); return
-
-        off = self._offset()
-
-        # shaded "added by the model" region (wet above dry)
-        if self._dry is not None and self._wet is not None \
-                and len(self._dry) == len(self._wet):
-            xs, y_wet = self._pts(self._wet, r, off)
-            _, y_dry = self._pts(self._dry, r, off)
-            poly = QtGui.QPolygonF()
-            for x, y in zip(xs, np.minimum(y_wet, y_dry)):
-                poly.append(QtCore.QPointF(float(x), float(y)))
-            for x, y in zip(xs[::-1], np.maximum(y_wet, y_dry)[::-1]):
-                poly.append(QtCore.QPointF(float(x), float(y)))
-            p.setPen(QtCore.Qt.NoPen)
-            p.setBrush(QtGui.QColor(77, 163, 255, 70))
-            p.drawPolygon(poly)
-
-        def curve(vals, color, width):
-            if vals is None:
-                return
-            xs, ys = self._pts(vals, r, off)
-            path = QtGui.QPainterPath()
-            path.moveTo(float(xs[0]), float(ys[0]))
-            for x, y in zip(xs[1:], ys[1:]):
-                path.lineTo(float(x), float(y))
-            p.setBrush(QtCore.Qt.NoBrush)
-            p.setPen(QtGui.QPen(color, width))
-            p.drawPath(path)
-
-        curve(self._dry, QtGui.QColor(139, 148, 167), 1.2)   # giriş
-        curve(self._wet, QtGui.QColor(77, 163, 255), 1.8)    # çıkış
-
-        # legend
-        p.setPen(QtGui.QColor(139, 148, 167))
-        right = QtCore.Qt.AlignRight | QtCore.Qt.AlignTop     # music slopes down there
-        p.drawText(r.adjusted(0, 4, -6, 0), right, t("spec.dry"))
-        p.setPen(QtGui.QColor(77, 163, 255))
-        p.drawText(r.adjusted(0, 18, -6, 0), right, t("spec.wet"))
+        p.drawPixmap(0, 0, self._background())
+        if self._cur is None or self._an is None or self._an.points != self._cols():
+            p.setPen(QtGui.QColor(theme.MUT))
+            p.drawText(self.rect().adjusted(0, 0, 0, -16), QtCore.Qt.AlignCenter,
+                       t("spec.empty"))
+            p.end()
+            return
+        img = self._strip()
+        p.drawImage(0, 0, img)
+        h = self.height() - 16
+        if self._mouse is not None and 0 <= self._mouse < self.width():
+            m = self._mouse
+            i = min(self._an.points - 1, round(m * self.devicePixelRatioF()))
+            hz = self._an.freqs[i]
+            lab = f"{hz:.0f} Hz" if hz < 1000 else f"{hz / 1000:.2f} kHz"
+            lab = t("spec.at", hz=lab, out=max(FLOOR, float(self._cur[0, i])),
+                    org=max(FLOOR, float(self._cur[1, i])))
+            p.setPen(QtGui.QColor(theme.TEXT))
+            p.drawLine(m, 0, m, int(h))
+            w = p.fontMetrics().horizontalAdvance(lab) + 12
+            left = m + 6 if m + 6 + w < self.width() else m - 6 - w
+            p.fillRect(left, 2, w, 20, QtGui.QColor(theme.BG))
+            p.drawText(left + 6, 16, lab)
         p.end()
+
+    def mouseMoveEvent(self, ev):  # noqa: N802
+        self._mouse = ev.x()
+        self.update()
+
+    def leaveEvent(self, ev):  # noqa: N802
+        self._mouse = None
+        self.update()

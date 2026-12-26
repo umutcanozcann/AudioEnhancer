@@ -28,13 +28,13 @@ class Toggle(QtWidgets.QCheckBox):
         p.setOpacity(1.0 if live else 0.45)
         r = QtCore.QRectF(1, (self.height() - H) / 2, W - 2, H)
         focus = self.hasFocus() and live
-        p.setPen(QtGui.QPen(QtGui.QColor(theme.ACC if on or focus else "#46536f"), 1))
+        p.setPen(QtGui.QPen(QtGui.QColor(theme.ACC if on or focus else theme.LINE), 1))
         p.setBrush(QtGui.QColor(theme.ACC if on else theme.PANEL2))
         p.drawRoundedRect(r, H / 2, H / 2)
         d = H - 8
         x = r.right() - d - 4 if on else r.left() + 4
         p.setPen(QtCore.Qt.NoPen)
-        p.setBrush(QtGui.QColor("#04101f" if on else theme.MUT))
+        p.setBrush(QtGui.QColor(theme.BG if on else theme.MUT))
         p.drawEllipse(QtCore.QRectF(x, r.top() + 4, d, d))
         p.setPen(QtGui.QColor(theme.TEXT))
         area = self.rect().adjusted(W + GAP, 0, 0, 0)

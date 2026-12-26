@@ -103,6 +103,15 @@ class ApolloBackend(EnhancerBackend):
     def unavailable_reason(self) -> str:
         return self._reason
 
+    def set_in_rate(self, rate: int) -> bool:
+        """The source now delivers at ``rate`` (the virtual sound card follows
+        the player). Only the input converters are rebuilt."""
+        self.in_rate = int(rate)
+        model_rate = self._pre.out_rate         # a subclass may use another one
+        self._pre = StreamingResampler(self.in_rate, model_rate, self.channels)
+        self._pre_ref = StreamingResampler(self.in_rate, model_rate, self.channels)
+        return True
+
     @property
     def latency_ms(self) -> float:
         return self._model.lookahead_ms if self._model else 0.0

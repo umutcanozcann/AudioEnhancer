@@ -180,6 +180,14 @@ class DeLimiterStage(EnhancerBackend):
     def render(self, block: np.ndarray, ref: np.ndarray | None = None):
         return self.inner.render(*self._stage(block))
 
+    def set_in_rate(self, rate: int) -> bool:
+        if not self.inner.set_in_rate(rate):
+            return False
+        self.in_rate = int(rate)
+        self._pre = StreamingResampler(self.in_rate, MODEL_RATE, self.channels)
+        self._post = StreamingResampler(MODEL_RATE, self.in_rate, 2 * self.channels)
+        return True
+
     @property
     def slots(self) -> int:
         return getattr(self.inner, "slots", 0)
@@ -189,6 +197,7 @@ class DeLimiterStage(EnhancerBackend):
         return getattr(self.inner, "slot_events", ())
 
     def render_stems(self, block: np.ndarray, ref: np.ndarray | None = None):
+        self.inner.backlog = self.backlog
         return self.inner.render_stems(*self._stage(block))
 
     def _stage(self, block: np.ndarray):

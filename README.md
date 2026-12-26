@@ -13,7 +13,7 @@
 [![Output](https://img.shields.io/badge/output-ASIO%20·%20WASAPI%20exclusive-FF8C00)](#-asio-output--the-real-dac-clock)
 [![Website](https://img.shields.io/badge/web-hopetech.tr-4da3ff)](https://hopetech.tr/software/audio-enhancer/)
 
-<img src="docs/img/main-window-en.png" alt="AudioEnhancer main window (English)" width="820">
+<img src="docs/img/stage-front-back.webp" alt="The stage: every instrument stands where the music puts it" width="820">
 
 **English** · [Türkçe](#-türkçe-özet)
 
@@ -41,6 +41,9 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 
 ## 🚀 Highlights
 
+- **The stage (new in 3.1):** every instrument heard stands on a stage seen from above, where the music puts it between the speakers. Drag it closer and it gets louder, drag it aside and it moves to that speaker.
+- **Front / back guess (new in 3.1, optional):** estimates from the reverb who stands at the front or the back of the recording and draws them there.
+- **Less hiss (new in 3.1):** Orchestra mode no longer adds hiss between the notes, and steady hiss of the recording itself is turned down.
 - **Live mixer (new in 3.0):** every instrument heard in the music gets its own strip while it plays — level meter, fader, solo and mute — for up to 40 instruments, from electric guitar and piano to violin, trumpet and saxophone.
 - **Orchestra mode (new in 2.0):** splits the music into instruments and restores drums, vocals and the rest separately, in stereo — live.
 - **Live instrument faders (new in 2.0.1):** vocals, drums, bass and everything else, each with its own level in Orchestra mode, heard at once while the music plays.
@@ -122,6 +125,21 @@ stereo ─▶ Demucs htdemucs_ft ─┬─ drums  (mid + side) ─▶ FlashSR �
     the two off.
   - Its model (1.37&nbsp;GB, **MIT**) is not part of the installation either: the app asks before downloading it from
     its author's GitHub release, the first time the mixer is used.
+- **The stage** *(new in 3.1)*: the main page. Distance is the level (arcs marked in dB), direction is the place between the
+  speakers, measured from the separated audio. Click mutes, double click puts back, right click has solo and height.
+
+  <img src="docs/img/stage-front-back-2.webp" alt="Stage with front and back labels" width="820">
+
+  - **Stage depth:** an instrument you move back does not only get quieter, it also sounds further away (softer treble,
+    more hall). On the 0&nbsp;dB line and in front of it nothing changes. Off / Light (default) / Strong.
+  - **Height** (right click): imitates the cues by which the ear judges height. It colours the sound and works differently
+    for every listener.
+  - **Guess front / back in the recording** *(off by default)*: labels instruments FRONT or BACK and draws them nearer or
+    further. It is a guess and never changes the sound. In our trials with the app's own separators (93 mixes of 60&nbsp;s from 31
+    songs) its front/back calls were right 87&nbsp;% of the time, but it had an answer for only a third of the pairs. It says
+    nothing about vocals and bass.
+- **Hiss:** treble the model adds between the notes is removed, and steady hiss of the recording is lowered by up to
+  26&nbsp;dB. *Hear the original* still plays the recording as it is.
 - **Its files are not part of the installation.** On first start the app shows the license terms and, if you accept,
   downloads ~337&nbsp;MB from PyPI and Meta's server. The Demucs **code** is MIT; the **weights** are provided by their
   author *only for scientific purposes* — **do not use them commercially**
@@ -155,7 +173,7 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 
 ## 🖥️ Screenshots
 
-**English interface**
+**English interface** (settings page)
 
 <img src="docs/img/main-window-en.png" alt="AudioEnhancer — English UI" width="760">
 
@@ -169,8 +187,6 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 
 <img src="docs/img/live-mixer-piano.png" alt="Live mixer while a piano plays" width="640">
 
-<img src="docs/img/live-mixer-app.png" alt="Main window with the live mixer in front" width="640">
-
 ---
 
 ## 📦 Installation
@@ -180,7 +196,7 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 Download the small bootstrap installer from the project page and run it:
 
 > 🔗 **https://hopetech.tr/software/audio-enhancer/**
-> `AudioEnhancer_Setup_3.0.1.exe` — **~8.5&nbsp;MB**
+> `AudioEnhancer_Setup_3.1.0.exe` — **~8.5&nbsp;MB**
 
 The installer is a tiny bootstrap. On first run it **downloads everything it needs from the official public
 sources** — the embedded Python runtime (python.org), PyTorch + torchaudio (CUDA build, PyTorch index), and the
@@ -341,18 +357,21 @@ audioenhancer/
   app.py              # entry point
   config.py           # persisted settings (device, backend, language, ...)
   engine.py           # worker thread + ring-buffer orchestration
+  model_host.py       # Orchestra's models in a program of their own
+  vcard.py            # experiment, not offered in releases: a virtual sound card over USB/IP
   ringbuffer.py       # lock-free audio ring buffers
   audio_devices.py    # device enumeration / loopback
-  dsp/                # exciter, compressor, limiter, stereo, SRC
+  dsp/                # exciter, compressor, limiter, stereo, SRC, stage (pan, space), front/back guess (depth), analyzer
   backends/           # dsp_backend, ai_backend (FlashSR), orchestra_backend, apollo_backend, delimiter_backend,
                       # mega_split (live mixer) + mega53_net (its network, MIT, third-party)
-  gui/                # main_window, mixer, theme (dark hi-fi QSS), i18n, meters, spectrum, toggle, icon
+  gui/                # main_window, stage, mixer, theme (dark hi-fi QSS), i18n, meters, spectrum, toggle, icon
 installer/
   setup_portable.py   # the bootstrap installer source (downloads runtime + models)
 tools/
   download_model.py   # fetch FlashSR weights (~3.1 GB)
   download_orchestra.py  # fetch the Orchestra files (Demucs) after accepting their terms
   offline_process.py  # batch/offline processing + DSP self-test
+  derinlik/           # how the front/back guess was trained and tried (notes in Turkish)
 docs/
   AI_BACKEND.md       # FlashSR deep-dive (latency, quality, design decisions)
   img/                # screenshots used in this README
@@ -408,6 +427,8 @@ kaynaklar (YouTube, düşük bitrate MP3, tarayıcı sesi) tarafından yok edile
 WASAPI **exclusive** üzerinden **24-bit / 96&nbsp;kHz** (isterseniz 192&nbsp;kHz) çıkış verir.
 
 - **Orkestra modu (2.0 ile yeni):** müziği enstrümanlara ayırır; davul, vokal ve diğerlerini ayrı ayrı, stereo onarır. Güçlü bir NVIDIA kart ister (RTX 3090'da ~1,5x gerçek zaman, 8–9&nbsp;GB VRAM). Dosyaları ilk başlatmada, lisans koşullarını kabul ederseniz indirilir; Demucs ağırlıkları yalnız bilimsel amaçla sunulur, ticari kullanmayın.
+- **Sahne (3.1 ile yeni):** duyulan her enstrüman, müzikteki yerinde sahneye çıkar. Yaklaştırınca sesi açılır, yana çekince o hoparlöre kayar. İsteğe bağlı **önde / arkada tahmini** enstrümanın kayıttaki uzaklığını yankısından tahmin eder: önde/arkada dedikleri denemelerimizde %87 doğruydu, ama çiftlerin yalnız üçte biri için bir şey söyleyebildi; vokal ve basta susar, sesi değiştirmez.
+- **Hışırtı (3.1 ile yeni):** Orkestra modu notaların arasına hışırtı eklemez, kaydın kendi sabit hışırtısını da kısar.
 - **Canlı mikser (3.0 ile yeni):** Orkestra modunda müzikte duyulan her enstrüman (elektro gitar, piyano, keman, trompet, saksafon… 40 enstrüman, aynı anda en çok 10) kendi şeridiyle belirir: canlı seviye göstergesi, kaydırıcı, solo ve sustur. Modeli (1,37&nbsp;GB, MIT) ilk kullanımda, onayınızla indirilir. Ekran kartını biraz daha yorar; kusursuz değildir, arada olmayan bir enstrüman görünebilir.
 - **Enstrüman kaydırıcıları (2.0.1 ile yeni):** Orkestra modunda vokal, davul, bas ve diğerlerinin seviyesi çalarken ayrı ayrı değişir ve hemen duyulur. İsteğe bağlı **Enstrümanlar önde** seçeneği orta sesleri de Apollo'ya işletir ve enstrümanları öne alır; ekran kartını daha çok yorar.
 - **Dört motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Orkestra (Demucs + FlashSR), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.

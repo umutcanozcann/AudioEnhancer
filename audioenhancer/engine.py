@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ import sounddevice as sd
 
 from .audio_devices import Device
 from .backends.base import EnhancerBackend
+from .dsp import pan, space
 from .dsp.limiter import Limiter
 from .ringbuffer import RingBuffer
 
@@ -174,11 +176,20 @@ class Engine:
         self._levels = {}           # instrument -> gain
         self._default = 1.0         # gain of an instrument that is not in there
         self._levels_ver = 0
+        self._pans = {}             # instrument -> offset, -1 left .. +1 right
+        self._depth = 0.0           # how much being further back is heard, 0..1
+        self._heights = {}          # instrument -> -1 below .. +1 above
+        self._sides = {}            # instrument -> (L power, R power, L x R), ~3 s mean
         self._stems = ()
         self._slots = 0             # how many of the last stems change instrument
         self._events = collections.deque()   # (output frame, slot names)
         self._written = 0           # frames handed to the output ring
         self._meter = None          # (names, level of each stem right now)
+        self._vcard = None          # built-in virtual sound card, when it is the source
+        self.guess_depth = False    # look for who stands front or back in the recording
+        self.vcard_policy = 0       # its shared-mode rate: 0 = by the app that plays
+        self._new_in_rate = 0       # the card changed rate: the backend must follow
+        self._dac = None            # (frames played, when, rate): the DAC's clock
         self._played_at = 0.0       # when the newest of it was handed over
         self._played = None         # last second sent to the DAC: [out | original]
 
@@ -197,6 +208,56 @@ class Engine:
         balance changes but nothing distorts."""
         self._levels, self._default = dict(gains), float(default)
         self._levels_ver += 1
+
+    def set_pans(self, offsets: dict):
+        """Move instruments between the speakers (see ``dsp.pan``); heard in the
+        next callback, like ``set_levels``."""
+        self._pans = {n: float(d) for n, d in offsets.items() if d}
+        self._levels_ver += 1
+
+    def set_space(self, depth: float, heights: dict):
+        """Depth of the stage and height of single instruments (``dsp.space``);
+        heard in the next callback. 0 and {} leave the audio as it is."""
+        self._depth = max(0.0, min(1.0, float(depth)))
+        self._heights = {n: float(h) for n, h in heights.items() if h}
+        self._levels_ver += 1
+
+    def _space_sends(self, names, want, turns):
+        """[bus, stem, out, in] for ``space.Space``, or None when not in use."""
+        lv, d, h = self._levels, self._default, self._heights
+        if not self._depth and not any(n in h for n in names):
+            return None
+        amount = space.sends([lv.get(n, d) if n else 1.0 for n in names],
+                             [h.get(n, 0.0) for n in names], self._depth)
+        if not amount.any():
+            return None
+        g = want[:, None, None] * (np.eye(2, dtype=np.float32) if turns is None else turns)
+        return (amount[:, :, None, None] * g[None]).astype(np.float32)
+
+    def sides(self) -> dict:
+        """{instrument: (left power, right power, mean of left x right)} before
+        ``set_pans``: what ``dsp.pan`` needs to tell where it sits."""
+        return dict(self._sides) if self._running else {}
+
+    def depths(self) -> dict:
+        """{instrument: 0 back, 2 front} as heard in the recording itself.
+        A guess, for those that stand out, and only with ``guess_depth`` on;
+        nothing in the sound depends on it."""
+        be = self._backend
+        if not self._running or not hasattr(be, "watch_depth"):
+            return {}
+        try:
+            be.watch_depth(self.guess_depth)    # also after a start or a restart
+        except (RuntimeError, OSError):
+            return {}                           # its program is gone; the audio loop sees to it
+        return dict(be.depths)
+
+    def _turns(self, names):
+        """2x2 gains of every stem, or None when nothing is moved."""
+        p = self._pans
+        if not any(n in p for n in names):
+            return None
+        return np.stack([pan.matrix(p.get(n, 0.0)) for n in names])
 
     def _gains(self, names) -> np.ndarray:
         """Gain of every stem, for the instruments that are in them now."""
@@ -227,6 +288,30 @@ class Engine:
         c = self._channels
         return _spectrum(x[:, c:], rate), _spectrum(x[:, :c], rate)
 
+    def heard(self, n: int):
+        """Mono output and original around the moment that is heard now:
+        ([2, samples], number of samples at the end that are still to be heard),
+        or None. At least ``n`` samples of the past are included."""
+        played, rate = self._played, self.stats.out_rate_actual
+        if not self._running or played is None or not rate or self._channels != 2:
+            return None
+        ahead = int(max(0.0, self.stats.extra.get("out_latency_s", 0.0)
+                        - (time.perf_counter() - self._played_at)) * rate)
+        ahead = min(ahead, n)
+        x = played.latest(n + ahead)
+        if len(x) < n:
+            return None
+        return np.stack((x[:, 0] + x[:, 1], x[:, 2] + x[:, 3])) * np.float32(0.5), ahead
+
+    def dac_seconds(self):
+        """Seconds of audio the DAC has taken so far, or None before it starts.
+        The virtual sound card follows this clock."""
+        d = self._dac
+        if d is None or not self._running:
+            return None
+        frames, when, rate = d
+        return frames / rate + min(0.5, time.perf_counter() - when)
+
     def set_backend(self, backend: EnhancerBackend):
         """Hot-swap the backend (e.g. on preset change). The worker reads
         ``self._backend`` fresh each iteration, and attribute assignment is
@@ -238,10 +323,13 @@ class Engine:
               out_rate: int = 96000, exclusive: bool = True,
               channels: int = 2, proc_block: int = 1024,
               out_latency: float = 0.08, prefill_ms: int = 150,
-              ring_seconds: float = 2.0):
+              ring_seconds: float = 2.0, waiting=None):
         if self._running:
             self.stop()
         self._channels = channels
+        # The DAC callback is Python: let it have the interpreter within 1 ms, not
+        # the default 5, while the window draws or a model runs.
+        sys.setswitchinterval(0.001)
         self._proc_block = proc_block
         self._backend = backend
         in_rate = source.default_samplerate
@@ -251,12 +339,15 @@ class Engine:
         # burst; if the ring is smaller than the burst, most of it is dropped and
         # playback gaps every hop. The caller sizes this from the model window.
         ring_s = max(2.0, float(ring_seconds))
-        self._in_ring = RingBuffer(int(max(in_rate, 48000) * ring_s), channels)
+        # The virtual card may go up to 96 kHz while running.
+        top = 96000 if source.backend == "vcard" else 48000
+        self._in_ring = RingBuffer(int(max(in_rate, top) * ring_s), channels)
         self._stems = tuple(backend.stems)
         self._slots = int(getattr(backend, "slots", 0))
         self._events.clear()
         self._written = 0
         self._meter = None
+        self._dac = None
         self._out_ring = RingBuffer(int(out_rate * ring_s),
                                     (2 + len(self._stems)) * channels)
         self._played = RingBuffer(int(out_rate * 1.5), 2 * channels)
@@ -275,7 +366,7 @@ class Engine:
                                             name="enhancer-dsp")
             self._worker.start()
             self._start_output(output, out_rate, channels, exclusive,
-                               out_latency, prefill_ms)
+                               out_latency, prefill_ms, waiting)
             self.stats.running = True
         except Exception as e:
             self.stats.error = f"{type(e).__name__}: {e}"
@@ -286,7 +377,23 @@ class Engine:
 
     # ------------------------------------------------------------------ #
     def _start_capture(self, source: Device, in_rate: int, channels: int):
-        if source.backend == "sd":
+        if source.backend == "vcard":
+            from . import vcard_host
+
+            def card_cb(x):
+                self._in_ring.write(x)
+                self.stats.input_peak = float(np.max(np.abs(x))) if len(x) else 0.0
+                self._wake.set()
+            def card_rate(rate):        # before the first audio at that rate
+                self._in_ring.clear()
+                self._new_in_rate = rate
+            self._new_in_rate = 0
+            self._vcard = vcard_host.RemoteCard(in_rate, card_cb, self.dac_seconds,
+                                            on_rate=card_rate)
+            self._vcard.shared_policy = self.vcard_policy
+            self._vcard.start()
+            self.stats.extra["vcard"] = self._vcard.stats
+        elif source.backend == "sd":
             def cb(indata, frames, t, status):  # noqa: ARG001
                 if status and status.input_overflow:
                     self.stats.drv_in += 1
@@ -329,7 +436,8 @@ class Engine:
             raise ValueError(f"unknown capture backend {source.backend}")
 
     def _start_output(self, output: Device, out_rate: int, channels: int,
-                      exclusive: bool, out_latency: float, prefill_ms: int):
+                      exclusive: bool, out_latency: float, prefill_ms: int,
+                      waiting=None):
         self._clk = None
         mix = 1.0 if self._bypass else 0.0          # 1 = original
         step = 1.0 / (BYPASS_FADE_S * out_rate)
@@ -339,7 +447,14 @@ class Engine:
         ver = self._levels_ver
         want = self._gains(names)
         level = want.copy()                         # gain in effect right now
+        self._sides = {}
+        eye = np.eye(2, dtype=np.float32)
+        turns = self._turns(names) if channels == 2 else None
+        room = space.Space(out_rate) if stems and channels == 2 else None
+        send = self._space_sends(names, want, turns) if room else None
+        want2 = level2 = None                       # the same as 2x2, while panned
         pos = 0                                     # frames taken from the ring
+        played = 0                                  # frames handed to the DAC
         limiter = Limiter(ceiling_db=-0.3, threshold_db=-3.0)
 
         def out_cb(outdata, frames, t, status):
@@ -352,7 +467,7 @@ class Engine:
                 self.stats.late += 1
 
         def _fill(outdata, frames, t, status):  # noqa: ARG001
-            nonlocal mix, level, want, ver, pos
+            nonlocal mix, level, want, ver, pos, played, turns, want2, level2, send
             if status and (status.output_underflow or status.output_overflow):
                 self.stats.drv_out += 1
             data, got = self._out_ring.read(frames)
@@ -365,15 +480,50 @@ class Engine:
                 if moved or ver != self._levels_ver:
                     ver = self._levels_ver
                     want = self._gains(names)
+                    turns = self._turns(names) if channels == 2 else None
+                    want2 = None
+                    if room is not None:
+                        send = self._space_sends(names, want, turns)
                 parts = data[:, 2 * channels:].reshape(frames, stems, channels)
                 if frames:
+                    power = np.einsum("nkc,nkc->kc", parts, parts)
                     self._meter = (tuple(names), np.sqrt(
-                        np.einsum("nkc,nkc->k", parts, parts) / (frames * channels)))
-                if not (np.array_equal(level, want) and (want == 1.0).all()):
+                        power.sum(axis=1) / (frames * channels)))
+                    if channels == 2:
+                        cross = np.einsum("nk,nk->k", parts[:, :, 0], parts[:, :, 1])
+                        keep = 1.0 - min(1.0, frames / (3.0 * out_rate))
+                        old, now = self._sides, {}
+                        for i, n in enumerate(names):
+                            if n:
+                                o = old.get(n, (0.0, 0.0, 0.0))
+                                now[n] = (o[0] * keep + float(power[i, 0]),
+                                          o[1] * keep + float(power[i, 1]),
+                                          o[2] * keep + float(cross[i]))
+                        self._sides = now
+                if turns is not None or level2 is not None:
+                    # Some instrument is moved: gain and direction in one matrix.
+                    if want2 is None:
+                        want2 = want[:, None, None] * (eye if turns is None else turns)
+                    if level2 is None:
+                        level2 = level[:, None, None] * eye
+                    ramp = np.arange(1, frames + 1, dtype=np.float32)[:, None, None, None] * step
+                    if np.array_equal(level2, want2):
+                        data[:, :channels] += np.einsum("koi,nki->no", want2 - eye, parts)
+                    else:
+                        g = level2 + np.clip(want2 - level2, -ramp, ramp)
+                        level2 = g[-1].copy() if frames else level2
+                        data[:, :channels] += np.einsum("nkoi,nki->no", g - eye, parts)
+                    if turns is None and np.array_equal(level2, want2):
+                        level, level2 = want.copy(), None       # back to plain gains
+                elif not (np.array_equal(level, want) and (want == 1.0).all()):
                     ramp = np.arange(1, frames + 1, dtype=np.float32)[:, None] * step
                     g = level + np.clip(want - level, -ramp, ramp)
                     level = g[-1].copy() if frames else level
                     data[:, :channels] += np.einsum("nk,nkc->nc", g - 1.0, parts)
+                if room is not None:
+                    more = room.process(parts, send)
+                    if more is not None:
+                        data[:, :channels] += more
                 data[:, :channels] = limiter.process(data[:, :channels])
                 data = data[:, :2 * channels]
             goal = 1.0 if self._bypass else 0.0
@@ -389,6 +539,8 @@ class Engine:
             data[:, :channels] = outdata
             self._played.write(data)
             self._played_at = time.perf_counter()
+            played += frames
+            self._dac = (played, self._played_at, out_rate)
             if got < frames:
                 self.stats.underruns += 1
             # True DAC clock, from callback timing (10 s windows).
@@ -416,7 +568,11 @@ class Engine:
         deadline = time.time() + max(2.0, prefill_ms / 1000.0 * 2.0)
         while (self._running and self._out_ring.available() < target
                and time.time() < deadline):
+            if waiting is not None:         # keeps the window alive meanwhile
+                waiting()
             time.sleep(0.005)
+        if not self._running:               # stopped while it was filling
+            return
 
         self._sd_out.start()
         self.stats.out_rate_actual = int(self._sd_out.samplerate)
@@ -425,20 +581,35 @@ class Engine:
 
     # ------------------------------------------------------------------ #
     def _work(self):
-        pb = self._proc_block
+        # A model that waits for seconds of audio gains nothing from small blocks,
+        # and every block costs copies of all that is buffered.
+        slow = self._backend.latency_ms >= 1000.0
+        pb = max(self._proc_block, 4096) if slow else self._proc_block
         while self._running:
+            if self._new_in_rate:
+                rate, self._new_in_rate = self._new_in_rate, 0
+                try:
+                    if self._backend.set_in_rate(rate):
+                        self.stats.in_rate = rate
+                    else:
+                        self.stats.error = f"backend cannot switch to {rate} Hz"
+                except Exception as e:
+                    self.stats.error = f"rate switch: {type(e).__name__}: {e}"
             if self._in_ring.available() < pb:
                 self._wake.wait(timeout=0.1)
                 self._wake.clear()
                 continue
-            data, _ = self._in_ring.read(pb)
+            waiting = self._in_ring.available()
+            data, _ = self._in_ring.read(min(waiting, 65536) if slow else pb)
             try:
                 be = self._backend
+                be.backlog = (waiting - len(data)) / max(1, self.stats.in_rate)
                 out = np.hstack(be.render_stems(data) if self._stems
                                 else be.render(data))
             except Exception as e:
                 self.stats.error = f"backend: {type(e).__name__}: {e}"
                 out = np.zeros((0, self._out_ring.channels), dtype=np.float32)
+            self.stats.extra["model_wait"] = getattr(be, "waiting", 0.0)
             if out.shape[0]:
                 for off, slot_names in getattr(be, "slot_events", ()):
                     self._events.append((self._written + off, slot_names))
@@ -464,6 +635,12 @@ class Engine:
             except Exception:
                 pass
         self._sd_in = self._sd_out = None
+        if self._vcard is not None:
+            try:
+                self._vcard.stop()          # the card itself stays plugged in
+            except Exception:
+                pass
+            self._vcard = None
         try:
             if self._paw_stream is not None:
                 self._paw_stream.stop_stream(); self._paw_stream.close()

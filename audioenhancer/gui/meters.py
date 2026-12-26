@@ -26,21 +26,21 @@ class LevelMeter(QtWidgets.QWidget):
     def paintEvent(self, ev):  # noqa: N802
         p = QtGui.QPainter(self)
         r = self.rect().adjusted(0, 0, -1, -1)
-        p.fillRect(r, QtGui.QColor(22, 29, 46))
+        p.fillRect(r, QtGui.QColor(46, 32, 21))
         # dBFS scale: map [-60, 0] dB to bar width
         db = 20 * np.log10(self._smooth + 1e-6)
         frac = max(0.0, min(1.0, (db + 60.0) / 60.0))
         w = int(r.width() * frac)
         grad = QtGui.QLinearGradient(r.left(), 0, r.right(), 0)
-        grad.setColorAt(0.0, QtGui.QColor(77, 163, 255))
-        grad.setColorAt(0.6, QtGui.QColor(124, 196, 255))
+        grad.setColorAt(0.0, QtGui.QColor(176, 122, 58))
+        grad.setColorAt(0.6, QtGui.QColor(233, 185, 106))
         grad.setColorAt(0.82, QtGui.QColor(255, 180, 84))
         grad.setColorAt(1.0, QtGui.QColor(255, 93, 108))
         p.fillRect(r.left(), r.top(), w, r.height(), QtGui.QBrush(grad))
         # Dark text on the bar, light text beside it: readable at any level.
         text = f"{self._label}  {db:5.1f} dBFS"
-        for x0, x1, colour in ((r.left(), r.left() + w, "#04101f"),
-                               (r.left() + w, r.right() + 1, "#e8ecf3")):
+        for x0, x1, colour in ((r.left(), r.left() + w, "#1b120c"),
+                               (r.left() + w, r.right() + 1, "#f4e3c4")):
             p.setClipRect(QtCore.QRect(x0, r.top(), x1 - x0, r.height() + 1))
             p.setPen(QtGui.QColor(colour))
             p.drawText(r.adjusted(6, 0, 0, 0), QtCore.Qt.AlignVCenter, text)

@@ -28,11 +28,13 @@ class OrchestraBackend(ApolloBackend):
                  model_dir: str | None = None, device: str = "cuda",
                  num_steps: int = 8, blend: float = 1.0,
                  polish: bool = False, lazy: bool = False, pace: float = 0.0,
-                 forward: bool = False, split: bool = False):
+                 forward: bool = False, split: bool = False,
+                 dehiss: bool = True):
         super().__init__(in_rate, out_rate, channels, blend=blend,
                          polish=polish, lazy=True)
         self.pace = pace            # see LeafPacer: spreads the GPU load
         self.num_steps = num_steps
+        self.dehiss = bool(dehiss)      # take the model's hiss out of the gaps
         self.forward = bool(forward)    # instruments up front, Apollo on the mids
         # Live instrument finder: 'other' is divided over slots that change
         # instrument with the music; slot_events says when (see render_stems).
@@ -66,7 +68,8 @@ class OrchestraBackend(ApolloBackend):
                                             num_steps=self.num_steps,
                                             pace=self.pace,
                                             forward=self.forward,
-                                            split=self.split, slots=self.slots)
+                                            split=self.split, slots=self.slots,
+                                            dehiss=self.dehiss)
             self._reason = ""
         except Exception as e:
             self._model = None
@@ -84,7 +87,7 @@ class OrchestraBackend(ApolloBackend):
             return empty
         self._dry = np.concatenate((self._dry, x))
         self._ref = np.concatenate((self._ref, o))
-        parts = self._model.infer_stems(x)
+        parts = self._model.infer_stems(x, self.backlog)
         m = parts.shape[0]
         if m == 0:
             return empty

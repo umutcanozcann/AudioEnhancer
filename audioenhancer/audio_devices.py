@@ -28,7 +28,7 @@ class Device:
     id: str                 # "sd:<api>|<name>" or "paw:<api>|<name>"
     name: str
     kind: str               # "output" | "input" | "loopback"
-    backend: str            # "sd" | "paw"
+    backend: str            # "sd" | "paw" | "vcard"
     index: int
     channels: int
     default_samplerate: int
@@ -81,6 +81,7 @@ def refresh():
 # Host APIs we offer as capture sources. WASAPI first (lowest latency); WDM-KS
 # is included because on some machines the real inputs (line-in, Stereo Mix,
 # and sometimes VB-CABLE) live there, not on WASAPI.
+VIRTUAL = "HopeTech Virtual Sound Card"     # vcard.NAME, always plugged in
 _CAPTURE_APIS = ("Windows WASAPI", "Windows WDM-KS")
 
 
@@ -96,7 +97,8 @@ def list_outputs() -> List[Device]:
               if a["name"] in ("Windows WASAPI", "ASIO")}
     out = []
     for i, d in enumerate(sd.query_devices()):
-        if d["hostapi"] in wanted and d["max_output_channels"] >= 2:
+        if (d["hostapi"] in wanted and d["max_output_channels"] >= 2
+                and VIRTUAL not in d["name"]):      # our own source: a feedback loop
             out.append(Device(f"sd:{i}", d["name"], "output", "sd", i,
                               d["max_output_channels"],
                               int(d["default_samplerate"]),
@@ -132,6 +134,8 @@ def list_loopback() -> List[Device]:
     p = pyaudio.PyAudio()
     try:
         for lb in p.get_loopback_device_info_generator():
+            if VIRTUAL in lb["name"]:       # offered directly, see list_virtual
+                continue
             out.append(Device(
                 f"paw:{lb['index']}", lb["name"], "loopback", "paw",
                 int(lb["index"]), int(lb["maxInputChannels"]),
@@ -144,9 +148,25 @@ def list_loopback() -> List[Device]:
     return _make_ids(out)
 
 
-def all_sources() -> List[Device]:
-    """Everything the engine can capture from: normal inputs + loopbacks."""
-    return list_capture() + list_loopback()
+def list_virtual(rate: int = 44100) -> List[Device]:
+    """The built-in virtual sound card, when usbip-win2 is installed. It is not
+    a capture endpoint: the engine plugs it in when it starts (see vcard.py)."""
+    try:
+        from . import vcard
+        if not vcard.available():
+            return []
+        # Only a first guess: the card reports the real rate when audio starts.
+        rate = rate if rate in vcard.RATES else vcard.RATES[0]
+        return [Device(f"vcard:{vcard.NAME}", vcard.NAME, "virtual", "vcard", -1, 2,
+                       rate, "USB/IP")]
+    except Exception:
+        return []
+
+
+def all_sources(virtual_rate: int = 44100) -> List[Device]:
+    """Everything the engine can capture from: the virtual card, normal inputs
+    and loopbacks."""
+    return list_virtual(virtual_rate) + list_capture() + list_loopback()
 
 
 def default_output() -> Device | None:
