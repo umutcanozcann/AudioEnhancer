@@ -43,7 +43,7 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 
 - **The stage (new in 3.1):** every instrument heard stands on a stage seen from above, where the music puts it between the speakers. Drag it closer and it gets louder, drag it aside and it moves to that speaker.
 - **Front / back guess (new in 3.1, optional):** estimates from the reverb who stands at the front or the back of the recording and draws them there.
-- **Less hiss (new in 3.1):** Orchestra mode no longer adds hiss between the notes, and steady hiss of the recording itself is turned down.
+- **Less hiss (new in 3.1):** in Orchestra mode the hiss the model adds between the notes and steady hiss of the recording itself are turned down.
 - **Live mixer (new in 3.0):** every instrument heard in the music gets its own strip while it plays — level meter, fader, solo and mute — for up to 40 instruments, from electric guitar and piano to violin, trumpet and saxophone.
 - **Orchestra mode (new in 2.0):** splits the music into instruments and restores drums, vocals and the rest separately, in stereo — live.
 - **Live instrument faders (new in 2.0.1):** vocals, drums, bass and everything else, each with its own level in Orchestra mode, heard at once while the music plays.
@@ -138,7 +138,7 @@ stereo ─▶ Demucs htdemucs_ft ─┬─ drums  (mid + side) ─▶ FlashSR �
     further. It is a guess and never changes the sound. In our trials with the app's own separators (93 mixes of 60&nbsp;s from 31
     songs) its front/back calls were right 87&nbsp;% of the time, but it had an answer for only a third of the pairs. It says
     nothing about vocals and bass.
-- **Hiss:** treble the model adds between the notes is removed, and steady hiss of the recording is lowered by up to
+- **Hiss:** treble the model adds between the notes is turned down, and steady hiss of the recording is lowered by up to
   26&nbsp;dB. *Hear the original* still plays the recording as it is.
 - **Its files are not part of the installation.** On first start the app shows the license terms and, if you accept,
   downloads ~337&nbsp;MB from PyPI and Meta's server. The Demucs **code** is MIT; the **weights** are provided by their
@@ -180,6 +180,12 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 **Türkçe arayüz** (dil combo'sundan anında geçiş)
 
 <img src="docs/img/main-window-tr.png" alt="AudioEnhancer — Turkish UI" width="760">
+
+**The stage** (Orchestra mode) with an ensemble, and with a piano
+
+<img src="docs/img/stage-ensemble.png" alt="Stage with organ, bass, guitars, vocals and accordion" width="760">
+
+<img src="docs/img/stage-piano.png" alt="Stage while a piano plays" width="760">
 
 **Live mixer** (Orchestra mode): the strips follow the music
 
@@ -428,7 +434,7 @@ WASAPI **exclusive** üzerinden **24-bit / 96&nbsp;kHz** (isterseniz 192&nbsp;kH
 
 - **Orkestra modu (2.0 ile yeni):** müziği enstrümanlara ayırır; davul, vokal ve diğerlerini ayrı ayrı, stereo onarır. Güçlü bir NVIDIA kart ister (RTX 3090'da ~1,5x gerçek zaman, 8–9&nbsp;GB VRAM). Dosyaları ilk başlatmada, lisans koşullarını kabul ederseniz indirilir; Demucs ağırlıkları yalnız bilimsel amaçla sunulur, ticari kullanmayın.
 - **Sahne (3.1 ile yeni):** duyulan her enstrüman, müzikteki yerinde sahneye çıkar. Yaklaştırınca sesi açılır, yana çekince o hoparlöre kayar. İsteğe bağlı **önde / arkada tahmini** enstrümanın kayıttaki uzaklığını yankısından tahmin eder: önde/arkada dedikleri denemelerimizde %87 doğruydu, ama çiftlerin yalnız üçte biri için bir şey söyleyebildi; vokal ve basta susar, sesi değiştirmez.
-- **Hışırtı (3.1 ile yeni):** Orkestra modu notaların arasına hışırtı eklemez, kaydın kendi sabit hışırtısını da kısar.
+- **Hışırtı (3.1 ile yeni):** Orkestra modunda modelin notaların arasına eklediği hışırtı da kaydın kendi sabit hışırtısı da kısılır.
 - **Canlı mikser (3.0 ile yeni):** Orkestra modunda müzikte duyulan her enstrüman (elektro gitar, piyano, keman, trompet, saksafon… 40 enstrüman, aynı anda en çok 10) kendi şeridiyle belirir: canlı seviye göstergesi, kaydırıcı, solo ve sustur. Modeli (1,37&nbsp;GB, MIT) ilk kullanımda, onayınızla indirilir. Ekran kartını biraz daha yorar; kusursuz değildir, arada olmayan bir enstrüman görünebilir.
 - **Enstrüman kaydırıcıları (2.0.1 ile yeni):** Orkestra modunda vokal, davul, bas ve diğerlerinin seviyesi çalarken ayrı ayrı değişir ve hemen duyulur. İsteğe bağlı **Enstrümanlar önde** seçeneği orta sesleri de Apollo'ya işletir ve enstrümanları öne alır; ekran kartını daha çok yorar.
 - **Dört motor:** DSP Restore (varsayılan, ~0&nbsp;ms), FlashSR (yapay zeka süper çözünürlük), Orkestra (Demucs + FlashSR), Apollo (müzik onarımı) + isteğe bağlı De-Limiter.
