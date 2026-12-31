@@ -23,6 +23,7 @@ SLOTS = 10      # instruments that can be told apart at the same time
 class OrchestraBackend(ApolloBackend):
     name = "AI Orchestra (Demucs + FlashSR)"
     stems = tuple(SOURCES)
+    clear = tuple(SOURCES)
 
     def __init__(self, in_rate: int, out_rate: int = 96000, channels: int = 2,
                  model_dir: str | None = None, device: str = "cuda",
@@ -44,7 +45,8 @@ class OrchestraBackend(ApolloBackend):
         self.slot_events = []
         self.model_dir = model_dir or default_model_dir()
         self._pre = StreamingResampler(in_rate, MODEL_RATE, channels)
-        n = 2 + 2 * len(self.stems)             # the mix, then every instrument
+        # The mix, then every instrument, then what clarity adds to the sources.
+        n = 2 + 2 * len(self.stems) + 2 * len(self.clear)
         self._post = StreamingResampler(MODEL_RATE, out_rate, n)
         if self.polish:
             # The polish is linear, so filtering each part keeps their sum.
@@ -76,7 +78,7 @@ class OrchestraBackend(ApolloBackend):
             self._reason = f"Orchestra load failed: {type(e).__name__}: {e}"
 
     def render_stems(self, block: np.ndarray, ref: np.ndarray | None = None):
-        n = 2 + 2 * len(self.stems)
+        n = 2 + 2 * len(self.stems) + 2 * len(self.clear)
         empty = tuple(np.zeros((0, k), dtype=np.float32) for k in (2, 2, n - 2))
         self.slot_events = []
         if self._model is None or block.shape[0] == 0:
@@ -91,7 +93,7 @@ class OrchestraBackend(ApolloBackend):
         m = parts.shape[0]
         if m == 0:
             return empty
-        mix = parts.reshape(m, -1, 2).sum(axis=1)
+        mix = parts[:, :2 * len(self.stems)].reshape(m, -1, 2).sum(axis=1)
         if self.blend < 1.0:
             mix = (1.0 - self.blend) * self._dry[:m] + self.blend * mix
         orig = self._post_dry.process(self._ref[:m])

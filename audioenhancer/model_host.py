@@ -59,7 +59,7 @@ class RemoteBackend(EnhancerBackend):
             info = self._launch(spec)
         except Exception as e:
             info = {"reason": f"{type(e).__name__}: {e}"}
-        for k in ("name", "stems", "slots", "out_rate"):
+        for k in ("name", "stems", "clear", "slots", "out_rate"):
             setattr(self, k, info.get(k, getattr(EnhancerBackend, k, 0)))
         self._latency = info.get("latency_ms", 0.0)
         self._reason = info.get("reason", "")
@@ -67,7 +67,7 @@ class RemoteBackend(EnhancerBackend):
         if self._reason:
             self.close()
             return
-        self._channels = 4 + 2 * len(self.stems)
+        self._channels = 4 + 2 * len(self.stems) + 2 * len(self.clear)
         threading.Thread(target=self._read, daemon=True, name="model-read").start()
 
     def _launch(self, spec) -> dict:
@@ -289,7 +289,8 @@ def main() -> int:
     progress._active = _Steps(conn)
     try:
         be = _build(spec)
-        info = {"name": be.name, "stems": tuple(be.stems), "slots": int(getattr(be, "slots", 0)),
+        info = {"name": be.name, "stems": tuple(be.stems),
+                "clear": tuple(be.clear), "slots": int(getattr(be, "slots", 0)),
                 "out_rate": spec["orchestra"]["out_rate"], "latency_ms": be.latency_ms,
                 "work_s": _work_s(be),
                 "reason": "" if be.is_available() else be.unavailable_reason or "not available"}
@@ -362,7 +363,7 @@ def main() -> int:
                                + ((watch.result,) if watch else ())))
                     conn.send_bytes(part.tobytes())
                 if watch is not None and not getattr(model, "hurry", 0):
-                    watch.feed(y[:, 4:], names)
+                    watch.feed(y[:, 4:4 + 2 * len(info["stems"])], names)
             except (OSError, EOFError):
                 return 0
             except Exception as e:  # noqa: BLE001

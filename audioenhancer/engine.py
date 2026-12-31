@@ -179,6 +179,8 @@ class Engine:
         self._pans = {}             # instrument -> offset, -1 left .. +1 right
         self._depth = 0.0           # how much being further back is heard, 0..1
         self._heights = {}          # instrument -> -1 below .. +1 above
+        self._clarity = 0.0         # how much of the backend's clarity is added, 0..1
+        self._clear = ()            # the parts it is for
         self._sides = {}            # instrument -> (L power, R power, L x R), ~3 s mean
         self._stems = ()
         self._slots = 0             # how many of the last stems change instrument
@@ -221,6 +223,27 @@ class Engine:
         self._depth = max(0.0, min(1.0, float(depth)))
         self._heights = {n: float(h) for n, h in heights.items() if h}
         self._levels_ver += 1
+
+    def set_clarity(self, amount: float):
+        """Instruments apart from each other (``backends.clarity``), 0..1; heard
+        in the next callback. 0 leaves the audio as it is."""
+        self._clarity = max(0.0, min(1.0, float(amount)))
+
+    def _clear_gains(self, names, want, turns):
+        """2x2 gains of the clarity parts. Each follows its instrument; 'other'
+        stands for all that was taken out of it, so it follows their mean."""
+        m = want[:, None, None] * (np.eye(2, dtype=np.float32) if turns is None else turns)
+        out = []
+        for n in self._clear:
+            i = names.index(n)
+            if n != "other" or not self._slots:
+                out.append(m[i])
+                continue
+            who = [i] + [j for j in range(len(names) - self._slots, len(names)) if names[j]]
+            st = [self._sides.get(names[j], (0.0, 0.0, 0.0)) for j in who]
+            w = np.array([a + b for a, b, _ in st], dtype=np.float32) + 1e-9
+            out.append(np.einsum("k,kij->ij", w / w.sum(), m[who]))
+        return self._clarity * np.stack(out).astype(np.float32)
 
     def _space_sends(self, names, want, turns):
         """[bus, stem, out, in] for ``space.Space``, or None when not in use."""
@@ -343,13 +366,14 @@ class Engine:
         top = 96000 if source.backend == "vcard" else 48000
         self._in_ring = RingBuffer(int(max(in_rate, top) * ring_s), channels)
         self._stems = tuple(backend.stems)
+        self._clear = tuple(getattr(backend, "clear", ())) if channels == 2 else ()
         self._slots = int(getattr(backend, "slots", 0))
         self._events.clear()
         self._written = 0
         self._meter = None
         self._dac = None
         self._out_ring = RingBuffer(int(out_rate * ring_s),
-                                    (2 + len(self._stems)) * channels)
+                                    (2 + len(self._stems) + len(self._clear)) * channels)
         self._played = RingBuffer(int(out_rate * 1.5), 2 * channels)
 
         self.stats = EngineStats(
@@ -453,6 +477,7 @@ class Engine:
         room = space.Space(out_rate) if stems and channels == 2 else None
         send = self._space_sends(names, want, turns) if room else None
         want2 = level2 = None                       # the same as 2x2, while panned
+        clear = None                                # 2x2 gains of the clarity parts
         pos = 0                                     # frames taken from the ring
         played = 0                                  # frames handed to the DAC
         limiter = Limiter(ceiling_db=-0.3, threshold_db=-3.0)
@@ -467,7 +492,7 @@ class Engine:
                 self.stats.late += 1
 
         def _fill(outdata, frames, t, status):  # noqa: ARG001
-            nonlocal mix, level, want, ver, pos, played, turns, want2, level2, send
+            nonlocal mix, level, want, ver, pos, played, turns, want2, level2, send, clear
             if status and (status.output_underflow or status.output_overflow):
                 self.stats.drv_out += 1
             data, got = self._out_ring.read(frames)
@@ -484,7 +509,8 @@ class Engine:
                     want2 = None
                     if room is not None:
                         send = self._space_sends(names, want, turns)
-                parts = data[:, 2 * channels:].reshape(frames, stems, channels)
+                parts = data[:, 2 * channels:].reshape(frames, -1, channels)
+                parts, more_clear = parts[:, :stems], parts[:, stems:]
                 if frames:
                     power = np.einsum("nkc,nkc->kc", parts, parts)
                     self._meter = (tuple(names), np.sqrt(
@@ -520,6 +546,19 @@ class Engine:
                     g = level + np.clip(want - level, -ramp, ramp)
                     level = g[-1].copy() if frames else level
                     data[:, :channels] += np.einsum("nk,nkc->nc", g - 1.0, parts)
+                if self._clear and frames and (self._clarity or clear is not None):
+                    goal2 = self._clear_gains(names, want, turns)
+                    if clear is None:
+                        clear = np.zeros_like(goal2)
+                    if np.array_equal(clear, goal2):
+                        data[:, :channels] += np.einsum("koi,nki->no", clear, more_clear)
+                    else:
+                        ramp = np.arange(1, frames + 1, dtype=np.float32)[:, None, None, None] * step
+                        g = clear + np.clip(goal2 - clear, -ramp, ramp)
+                        clear = g[-1].copy()
+                        data[:, :channels] += np.einsum("nkoi,nki->no", g, more_clear)
+                    if not clear.any():
+                        clear = None
                 if room is not None:
                     more = room.process(parts, send)
                     if more is not None:

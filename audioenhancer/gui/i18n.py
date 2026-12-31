@@ -143,6 +143,16 @@ _S = {
     "stage.h.ear":      {"tr": "Kulak hizasında (ses değişmez)", "en": "At ear level (sound unchanged)"},
     "stage.h.bit_low":  {"tr": "Biraz aşağıda", "en": "A little below"},
     "stage.h.low":      {"tr": "Aşağıda", "en": "Below"},
+    "f.clarity":        {"tr": "Netlik", "en": "Clarity"},
+    "clarity.off":      {"tr": "kapalı", "en": "off"},
+    "tip.clarity":      {"tr": "Ayrılmış enstrümanlar üzerinde çalışır: birbirini örteni geri çeker, nota "
+                               "kuyruklarını ve salon sesini kısar, vuruşları belirginleştirir. Çalarken "
+                               "hemen duyulur. Yaklaşık %40 hafif, %70 orta, %100 güçlü. Yankılı kayıtlarda "
+                               "yüksek değerler sesi kurutabilir.",
+                         "en": "Works on the separated instruments: holds back what covers the others, "
+                               "shortens the tails of notes and the sound of the hall, brings out the attack. "
+                               "Heard at once while playing. About 40% is light, 70% medium, 100% strong. "
+                               "High values can make recordings with much reverb sound dry."},
     "f.depth":          {"tr": "Sahne derinliği", "en": "Stage depth"},
     "depth.off":        {"tr": "Kapalı", "en": "Off"},
     "depth.light":      {"tr": "Hafif", "en": "Light"},

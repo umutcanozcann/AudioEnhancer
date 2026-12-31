@@ -27,6 +27,7 @@ class EnhancerBackend:
     bypass: bool = False
     backlog: float = 0.0        # seconds of input that wait; set by the engine
     stems: tuple = ()           # names of the parts ``render_stems`` returns
+    clear: tuple = ()           # after them: what full clarity adds to these parts
 
     def set_bypass(self, on: bool) -> None:
         """What ``process`` returns. Live playback does not use this: the engine

@@ -41,6 +41,7 @@ Hi-Res (Qobuz over ASIO, etc.) should be left bit-perfect and untouched — see
 
 ## 🚀 Highlights
 
+- **Clarity (new in 3.2):** a slider that sets the separated instruments apart from each other: less covering, shorter tails, clearer attacks. Heard at once while the music plays, 0 to 100&nbsp;%.
 - **The stage (new in 3.1):** every instrument heard stands on a stage seen from above, where the music puts it between the speakers. Drag it closer and it gets louder, drag it aside and it moves to that speaker.
 - **Front / back guess (new in 3.1, optional):** estimates from the reverb who stands at the front or the back of the recording and draws them there.
 - **Less hiss (new in 3.1):** in Orchestra mode the hiss the model adds between the notes and steady hiss of the recording itself are turned down.
@@ -125,6 +126,15 @@ stereo ─▶ Demucs htdemucs_ft ─┬─ drums  (mid + side) ─▶ FlashSR �
     the two off.
   - Its model (1.37&nbsp;GB, **MIT**) is not part of the installation either: the app asks before downloading it from
     its author's GitHub release, the first time the mixer is used.
+- **Clarity** *(new in 3.2)*: a slider at the top of the window, 0–100&nbsp;% (40&nbsp;% to begin with). It is not an equaliser: it
+  works on the separated drums, bass, vocals and other instruments. Where two of them share a band the weaker one steps
+  back, the tails of notes and the sound of the hall are turned down, and attacks stand out. The tonal balance and the
+  loudness stay nearly the same.
+  - The slider is mixed at the DAC, so it is heard at once. At 0&nbsp;% it does not touch the audio. It takes about 7&nbsp;ms of GPU
+    time per 4.48&nbsp;s of music.
+  - It brings out what is in the recording and invents nothing. With reverb added to three songs on purpose, a gentle
+    setting came slightly closer to the dry original and full strength did not. So it is a matter of taste, song by song;
+    high values can make recordings with much reverb sound dry.
 - **The stage** *(new in 3.1)*: the main page. Distance is the level (arcs marked in dB), direction is the place between the
   speakers, measured from the separated audio. Click mutes, double click puts back, right click has solo and height.
 
@@ -202,7 +212,7 @@ negotiated output rate, drop/underrun counters, and the exact AI latency when a 
 Download the small bootstrap installer from the project page and run it:
 
 > 🔗 **https://hopetech.tr/software/audio-enhancer/**
-> `AudioEnhancer_Setup_3.1.0.exe` — **~8.5&nbsp;MB**
+> `AudioEnhancer_Setup_3.2.0.exe` — **~8.5&nbsp;MB**
 
 The installer is a tiny bootstrap. On first run it **downloads everything it needs from the official public
 sources** — the embedded Python runtime (python.org), PyTorch + torchaudio (CUDA build, PyTorch index), and the
@@ -369,6 +379,7 @@ audioenhancer/
   audio_devices.py    # device enumeration / loopback
   dsp/                # exciter, compressor, limiter, stereo, SRC, stage (pan, space), front/back guess (depth), analyzer
   backends/           # dsp_backend, ai_backend (FlashSR), orchestra_backend, apollo_backend, delimiter_backend,
+                      # dehiss + clarity (on the separated instruments),
                       # mega_split (live mixer) + mega53_net (its network, MIT, third-party)
   gui/                # main_window, stage, mixer, theme (dark hi-fi QSS), i18n, meters, spectrum, toggle, icon
 installer/
@@ -433,6 +444,7 @@ kaynaklar (YouTube, düşük bitrate MP3, tarayıcı sesi) tarafından yok edile
 WASAPI **exclusive** üzerinden **24-bit / 96&nbsp;kHz** (isterseniz 192&nbsp;kHz) çıkış verir.
 
 - **Orkestra modu (2.0 ile yeni):** müziği enstrümanlara ayırır; davul, vokal ve diğerlerini ayrı ayrı, stereo onarır. Güçlü bir NVIDIA kart ister (RTX 3090'da ~1,5x gerçek zaman, 8–9&nbsp;GB VRAM). Dosyaları ilk başlatmada, lisans koşullarını kabul ederseniz indirilir; Demucs ağırlıkları yalnız bilimsel amaçla sunulur, ticari kullanmayın.
+- **Netlik (3.2 ile yeni):** ayrılmış enstrümanları birbirinden ayıran kaydırıcı: birbirini örteni geri çeker, nota kuyruklarını ve salon sesini kısar, vuruşları belirginleştirir. Ekolayzer değildir; ton dengesi neredeyse aynı kalır. Çalarken hemen duyulur, %0'da sese dokunmaz. Şarkıya göre bir zevk ayarıdır; yüksek değerler yankılı kayıtları kurutabilir.
 - **Sahne (3.1 ile yeni):** duyulan her enstrüman, müzikteki yerinde sahneye çıkar. Yaklaştırınca sesi açılır, yana çekince o hoparlöre kayar. İsteğe bağlı **önde / arkada tahmini** enstrümanın kayıttaki uzaklığını yankısından tahmin eder: önde/arkada dedikleri denemelerimizde %87 doğruydu, ama çiftlerin yalnız üçte biri için bir şey söyleyebildi; vokal ve basta susar, sesi değiştirmez.
 - **Hışırtı (3.1 ile yeni):** Orkestra modunda modelin notaların arasına eklediği hışırtı da kaydın kendi sabit hışırtısı da kısılır.
 - **Canlı mikser (3.0 ile yeni):** Orkestra modunda müzikte duyulan her enstrüman (elektro gitar, piyano, keman, trompet, saksafon… 40 enstrüman, aynı anda en çok 10) kendi şeridiyle belirir: canlı seviye göstergesi, kaydırıcı, solo ve sustur. Modeli (1,37&nbsp;GB, MIT) ilk kullanımda, onayınızla indirilir. Ekran kartını biraz daha yorar; kusursuz değildir, arada olmayan bir enstrüman görünebilir.

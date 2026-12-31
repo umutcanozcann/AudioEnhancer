@@ -191,6 +191,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._tt.append((self.btn_bypass, "tip.bypass"))
         self.btn_bypass.setToolTip(t("tip.bypass"))
         self._style_bypass(False)
+        self.lbl_clarity = QtWidgets.QLabel()
+        self.lbl_clarity.setObjectName("fieldLabel")
+        self.lbl_clarity.setMinimumWidth(
+            self.lbl_clarity.fontMetrics().horizontalAdvance("Netlik kapalı  "))
+        self.lbl_clarity.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.sld_clarity = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.sld_clarity.setRange(0, 100)
+        self.sld_clarity.setPageStep(10)
+        self.sld_clarity.setFixedWidth(130)
+        self.sld_clarity.setAccessibleName("clarity")
+        for x in (self.lbl_clarity, self.sld_clarity):
+            x.setToolTip(t("tip.clarity"))
+            self._tt.append((x, "tip.clarity"))
+            hlay.addWidget(x)
+        hlay.addSpacing(8)
         hlay.addWidget(self.btn_bypass)
 
         self.btn_toggle = QtWidgets.QPushButton(t("btn.start"))
@@ -477,6 +492,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_polish.stateChanged.connect(self._on_ai_setting_changed)
         self.chk_forward.stateChanged.connect(self._on_ai_setting_changed)
         self.cbo_depth.currentIndexChanged.connect(self._apply_space)
+        self.sld_clarity.valueChanged.connect(self._on_clarity)
         self.chk_split.stateChanged.connect(self._on_ai_setting_changed)
         self.chk_guess.stateChanged.connect(self._on_guess_changed)
         self.chk_delim.stateChanged.connect(self._on_delim_changed)
@@ -623,6 +639,14 @@ class MainWindow(QtWidgets.QMainWindow):
                                for n, h in self._heights.items()})
         self._fader_save.start()
 
+    def _on_clarity(self, *_a):
+        """Mixed at the DAC, so it is heard at once."""
+        v = self.sld_clarity.value()
+        self.lbl_clarity.setText(f"{t('f.clarity')} " + (f"%{v}" if v and get_lang() == "tr"
+                                                         else f"{v}%" if v else t("clarity.off")))
+        self.engine.set_clarity(v / 100.0)
+        self._fader_save.start()
+
     def _on_guess_changed(self, *_a):
         self.engine.guess_depth = self.chk_guess.isChecked()
         self.engine.depths()                    # tells the model program at once
@@ -737,6 +761,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "btn_toggle"):
             self.btn_toggle.setText(
                 t("btn.stop") if self.engine.is_running() else t("btn.start"))
+        if hasattr(self, "sld_clarity"):
+            self._on_clarity()
         if hasattr(self, "btn_bypass"):
             self.btn_bypass.setText(
                 t("btn.bypass.on") if self.btn_bypass.isChecked()
@@ -911,6 +937,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                     and self.chk_forward.isEnabled())
         self.chk_split.setChecked(bool(self.cfg.orchestra_split))
         self.chk_guess.setChecked(bool(self.cfg.stage_guess))
+        c = self.cfg.clarity
+        self.sld_clarity.setValue(max(0, min(100, int(c))) if isinstance(c, (int, float)) else 40)
+        self._on_clarity()
         self.engine.guess_depth = self.chk_guess.isChecked()
         saved = self.cfg.stem_levels if isinstance(self.cfg.stem_levels, dict) else {}
         for name, d in (self.cfg.stem_places if isinstance(self.cfg.stem_places, dict)
@@ -1338,6 +1367,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_forward.setVisible(which == "orchestra")
         self.chk_split.setVisible(which == "orchestra")
         self.chk_guess.setVisible(which == "orchestra")
+        self.lbl_clarity.setVisible(which == "orchestra")
+        self.sld_clarity.setVisible(which == "orchestra")
         self.cbo_depth.setVisible(which == "orchestra")
         self._labels[self.cbo_depth].setVisible(which == "orchestra")
         self.card_stems.setVisible(which == "orchestra")
@@ -1587,6 +1618,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cfg.stem_heights = dict(self._heights)
         self.cfg.stage_depth = self.cbo_depth.currentData() or "off"
         self.cfg.stage_guess = self.chk_guess.isChecked()
+        self.cfg.clarity = self.sld_clarity.value()
         self.cfg.orchestra_split = self.chk_split.isChecked()
         self.cfg.vcard_rate = self.cbo_vcard.currentData() or 0
         self.cfg.orchestra_forward = self.chk_forward.isChecked()

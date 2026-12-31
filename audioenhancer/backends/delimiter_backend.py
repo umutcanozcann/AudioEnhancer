@@ -177,6 +177,10 @@ class DeLimiterStage(EnhancerBackend):
     def stems(self) -> tuple:
         return self.inner.stems
 
+    @property
+    def clear(self) -> tuple:
+        return self.inner.clear
+
     def render(self, block: np.ndarray, ref: np.ndarray | None = None):
         return self.inner.render(*self._stage(block))
 

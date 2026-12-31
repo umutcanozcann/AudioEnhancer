@@ -1,5 +1,5 @@
 """AudioEnhancer - real-time AI/DSP audio restoration for Windows."""
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 
 
 def _enable_asio() -> None:

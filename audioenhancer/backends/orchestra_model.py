@@ -26,6 +26,9 @@ so it is an option. The mids move away from the lossless recording.
 ``split=True`` adds the live instrument finder (see ``mega_split``): the restored
 'other' is divided into the instruments heard in it, one per slot, and 'other'
 keeps what is left. The sum of all parts stays the same sound.
+
+After the parts come four more stereo pairs: what ``clarity`` would add to
+drums, bass, other (its instruments included) and vocals. They are not in the sum.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ import numpy as np
 
 from . import mega_split
 from .. import progress
+from .clarity import Clarity
 from .dehiss import Dehiss
 from .flashsr_model import MODEL_RATE, FlashSRStreamer, _no_random_init
 from .flashsr_model import is_installed as flashsr_installed
@@ -171,7 +175,9 @@ class OrchestraStreamer:
             with self._quiet():
                 self._mega = mega_split.MegaSplitter(device=device, slots=slots)
             self.slots = self._mega.slots
-        self.channels = 2 * (len(SOURCES) + self.slots)
+        self._clear = Clarity(torch, self.device, SOURCES)
+        self.parts = 2 * (len(SOURCES) + self.slots)    # channels that make the mix
+        self.channels = self.parts + 2 * len(SOURCES)
         self.events = []            # [(sample offset in the last result, slot names)]
 
         t = np.linspace(0.0, np.pi / 2, OVERLAP, dtype=np.float32)[:, None]
@@ -255,6 +261,20 @@ class OrchestraStreamer:
         return CONTEXT + WINDOW + self._pad
 
     def _window(self, x: np.ndarray) -> np.ndarray:
+        y = self._window_clean(x)
+        torch = self._torch
+        with torch.inference_mode():
+            t = torch.from_numpy(np.ascontiguousarray(y.T)).to(self.device)
+            t = t.reshape(-1, 2, t.shape[-1])
+            four = t[:len(SOURCES)].clone()
+            four[list(SOURCES).index("other")] += t[len(SOURCES):].sum(0)
+            d = self._clear.delta(four).reshape(-1, t.shape[-1]).T.cpu().numpy()
+        if not np.isfinite(d).all():
+            self._clear.reset()
+            d = np.zeros_like(d)
+        return np.hstack((y, d)).astype(np.float32)
+
+    def _window_clean(self, x: np.ndarray) -> np.ndarray:
         y = self._window_raw(x)
         if self._clean is None:
             return y
@@ -339,10 +359,11 @@ class OrchestraStreamer:
     def infer(self, x: np.ndarray) -> np.ndarray:
         """Feed [n, 2] @48 kHz; return finalised [m, 2] (m may be 0)."""
         y = self.infer_stems(x)
-        return y.reshape(len(y), -1, 2).sum(axis=1)
+        return y[:, :self.parts].reshape(len(y), -1, 2).sum(axis=1)
 
     def infer_stems(self, x: np.ndarray, backlog: float = 0.0) -> np.ndarray:
-        """Like ``infer``, but [m, channels]: two per source, then two per slot.
+        """Like ``infer``, but [m, channels]: two per source, two per slot,
+        then two per source for clarity (see the top).
         ``events`` then says where in the result the slots changed instrument.
 
         ``backlog`` is the seconds of input waiting. When other programs take the
@@ -387,6 +408,7 @@ class OrchestraStreamer:
         if self._mega is not None:
             self._mega.reset()
         self._gain = [None] * (2 * len(RESTORED))
+        self._clear.reset()
         self._first = True
         if self._clean is not None:
             self._clean.floors = []

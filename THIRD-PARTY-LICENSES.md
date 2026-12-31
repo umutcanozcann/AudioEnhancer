@@ -112,5 +112,5 @@ Regression trees learnt from measurements on these recordings, which were change
 
 ---
 
-*Audit date: 2026-12-26. v3.1.0 adds no new package or model. Versions reflect the environment used to build/verify it; licenses are stable across
+*Audit date: 2026-12-31. v3.2.0 adds no new package or model. Versions reflect the environment used to build/verify it; licenses are stable across
 minor versions unless noted upstream.*

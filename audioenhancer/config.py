@@ -43,6 +43,7 @@ class Config:
     stem_heights: dict = field(default_factory=dict)    # Orchestra: {instrument: -1 below .. +1 above}
     stage_depth: str = "light"        # Orchestra: off | light | strong, see dsp/space.py
     stage_guess: bool = False         # Orchestra: mark who stands front or back in the recording
+    clarity: int = 40                 # Orchestra: instruments apart from each other, 0..100 %
     dehiss: bool = True               # Orchestra: no model hiss between the notes
     orchestra_split: bool = True      # Orchestra: live mixer, if its model is there
     delimiter: bool = False       # De-limiter pre-stage (restore squashed dynamics)
